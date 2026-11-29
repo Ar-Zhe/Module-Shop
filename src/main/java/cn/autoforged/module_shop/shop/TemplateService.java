@@ -221,9 +221,7 @@ public final class TemplateService {
             System.arraycopy(template.buybackGuarantee, 0, data.buybackGuarantee, 0,
                     Math.min(template.buybackGuarantee.length, data.buybackGuarantee.length));
         }
-        applied += replace
-                ? mergeOffers(template.buybackOffers, data.buybackPool, true)
-                : mergeOffers(template.buybackOffers, data.buybackPool, false);
+        applied += mergeOffers(template.buybackOffers, data.buybackPool, replace, registries);
         invalid += countInvalid(template.buybackOffers);
 
         // ---- 购物城 ----
@@ -237,7 +235,7 @@ public final class TemplateService {
                 invalid++;
                 continue;
             }
-            MallItem existing = findByKey(data.mallPool, keyOf(item.stack, registries), registries);
+            MallItem existing = findMallByKey(data.mallPool, keyOf(item.stack, registries), registries);
             if (existing != null) {
                 if (replace) {
                     data.mallPool.remove(existing);
@@ -443,7 +441,7 @@ public final class TemplateService {
         return null;
     }
 
-    private static MallItem findByKey(List<MallItem> pool, String key,
+    private static MallItem findMallByKey(List<MallItem> pool, String key,
             net.minecraft.core.HolderLookup.Provider registries) {
         for (MallItem item : pool) {
             if (key.equals(keyOf(item.stack, registries))) {
@@ -461,6 +459,14 @@ public final class TemplateService {
             }
         }
         return null;
+    }
+
+    private static int[] copy(int[] source) {
+        return source == null ? new int[0] : source.clone();
+    }
+
+    private static long[] copy(long[] source) {
+        return source == null ? new long[0] : source.clone();
     }
 
     private static Set<String> keys(List<ConfiguredOffer> pool,

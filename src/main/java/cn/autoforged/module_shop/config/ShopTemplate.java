@@ -207,9 +207,9 @@ public final class ShopTemplate {
             return "";
         }
         try {
-            net.minecraft.nbt.CompoundTag tag = stack.saveOptional(registries);
+            net.minecraft.nbt.Tag encoded = stack.saveOptional(registries);
             java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
-            net.minecraft.nbt.NbtIo.writeCompressed(tag, bytes);
+            net.minecraft.nbt.NbtIo.writeCompressed((net.minecraft.nbt.CompoundTag) encoded, bytes);
             return java.util.Base64.getEncoder().encodeToString(bytes.toByteArray());
         } catch (Throwable error) {
             return "";
