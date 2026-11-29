@@ -106,8 +106,9 @@ public final class TemplateService {
     }
 
     /** 把当前世界模板写进默认文件 `shop_config.json`（作为"客户端默认模板/整合包模板"）。 */
-    public static String saveAsDefault(ShopSavedData data, Path configDir, String name) {
-        ShopTemplate template = extract(data, name, server.registryAccess());
+    public static String saveAsDefault(ShopSavedData data, Path configDir, String name,
+            net.minecraft.core.HolderLookup.Provider registries) {
+        ShopTemplate template = extract(data, name, registries);
         return ShopTemplateStore.write(ShopTemplateStore.defaultFile(configDir), template);
     }
 
