@@ -87,13 +87,16 @@ public final class ShopTemplate {
     public static final class Offer {
         public String item = "";
         public int count = 1;
+        /** 完整 ItemStack（含数据组件）的 base64 NBT；为空时按 item 重建（兼容旧模板）。 */
+        public String data = "";
         public long price;
         public String rarity = Rarity.COMMON.id();
         public int amount;
 
-        public static Offer of(ConfiguredOffer source) {
+        public static Offer of(ConfiguredOffer source, net.minecraft.core.HolderLookup.Provider registries) {
             Offer out = new Offer();
             ItemStack stack = source.stack;
+            out.data = encodeData(stack, registries);
             out.item = stack == null || stack.isEmpty() ? ""
                     : net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
             out.count = stack == null || stack.isEmpty() ? 1 : Math.max(1, stack.getCount());
@@ -104,8 +107,11 @@ public final class ShopTemplate {
         }
 
         /** 转成世界数据；物品无法识别时返回 {@code null}（调用方计入"无效"）。 */
-        public ConfiguredOffer toConfigured() {
-            ItemStack stack = ShopTemplate.stackOf(item, count);
+        public ConfiguredOffer toConfigured(net.minecraft.core.HolderLookup.Provider registries) {
+            ItemStack stack = ShopTemplate.decodeData(data, registries);
+            if (stack.isEmpty()) {
+                stack = ShopTemplate.stackOf(item, count);
+            }
             if (stack.isEmpty()) {
                 return null;
             }
@@ -119,15 +125,18 @@ public final class ShopTemplate {
     public static final class MallEntry {
         public String item = "";
         public int count = 1;
+        /** 完整 ItemStack（含数据组件）的 base64 NBT；为空时按 item 重建（兼容旧模板）。 */
+        public String data = "";
         public long price;
         public int stock = -1;
         public int stockMax = -1;
         public int sort;
         public String rarity = Rarity.COMMON.id();
 
-        public static MallEntry of(MallItem source) {
+        public static MallEntry of(MallItem source, net.minecraft.core.HolderLookup.Provider registries) {
             MallEntry out = new MallEntry();
             ItemStack stack = source.stack;
+            out.data = encodeData(stack, registries);
             out.item = stack == null || stack.isEmpty() ? ""
                     : net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
             out.count = stack == null || stack.isEmpty() ? 1 : Math.max(1, stack.getCount());
@@ -139,8 +148,11 @@ public final class ShopTemplate {
             return out;
         }
 
-        public MallItem toMallItem() {
-            ItemStack stack = ShopTemplate.stackOf(item, count);
+        public MallItem toMallItem(net.minecraft.core.HolderLookup.Provider registries) {
+            ItemStack stack = ShopTemplate.decodeData(data, registries);
+            if (stack.isEmpty()) {
+                stack = ShopTemplate.stackOf(item, count);
+            }
             if (stack.isEmpty()) {
                 return null;
             }
@@ -159,11 +171,14 @@ public final class ShopTemplate {
     public static final class Exchange {
         public String item = "";
         public int count = 1;
+        /** 完整 ItemStack（含数据组件）的 base64 NBT；为空时按 item 重建（兼容旧模板）。 */
+        public String data = "";
         public long value;
 
-        public static Exchange of(ExchangeEntry source) {
+        public static Exchange of(ExchangeEntry source, net.minecraft.core.HolderLookup.Provider registries) {
             Exchange out = new Exchange();
             ItemStack stack = source.stack;
+            out.data = encodeData(stack, registries);
             out.item = stack == null || stack.isEmpty() ? ""
                     : net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
             out.count = stack == null || stack.isEmpty() ? 1 : Math.max(1, stack.getCount());
@@ -171,8 +186,11 @@ public final class ShopTemplate {
             return out;
         }
 
-        public ExchangeEntry toEntry() {
-            ItemStack stack = ShopTemplate.stackOf(item, count);
+        public ExchangeEntry toEntry(net.minecraft.core.HolderLookup.Provider registries) {
+            ItemStack stack = ShopTemplate.decodeData(data, registries);
+            if (stack.isEmpty()) {
+                stack = ShopTemplate.stackOf(item, count);
+            }
             if (stack.isEmpty()) {
                 return null;
             }
@@ -183,6 +201,36 @@ public final class ShopTemplate {
     // ------------------------------------------------------------------ 工具
 
     /** 由物品 id + 数量构造栈；id 非法或物品不存在时返回空栈。 */
+    /** 把 ItemStack（含组件）编码成 base64 的 NBT 字节；空栈返回空串。 */
+    public static String encodeData(ItemStack stack, net.minecraft.core.HolderLookup.Provider registries) {
+        if (stack == null || stack.isEmpty() || registries == null) {
+            return "";
+        }
+        try {
+            net.minecraft.nbt.Tag encoded = stack.saveOptional(registries);
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            net.minecraft.nbt.NbtIo.writeCompressed((net.minecraft.nbt.CompoundTag) encoded, bytes);
+            return java.util.Base64.getEncoder().encodeToString(bytes.toByteArray());
+        } catch (Throwable error) {
+            return "";
+        }
+    }
+
+    /** 从 base64 NBT 还原 ItemStack；空串或解析失败返回空栈（调用方再按 item 兜底）。 */
+    public static ItemStack decodeData(String data, net.minecraft.core.HolderLookup.Provider registries) {
+        if (data == null || data.isBlank() || registries == null) {
+            return ItemStack.EMPTY;
+        }
+        try {
+            byte[] raw = java.util.Base64.getDecoder().decode(data);
+            net.minecraft.nbt.CompoundTag tag = net.minecraft.nbt.NbtIo.readCompressed(
+                    new java.io.ByteArrayInputStream(raw), net.minecraft.nbt.NbtAccounter.unlimitedHeap());
+            return ItemStack.parseOptional(registries, tag);
+        } catch (Throwable error) {
+            return ItemStack.EMPTY;
+        }
+    }
+
     public static ItemStack stackOf(String id, int count) {
         if (id == null || id.isBlank()) {
             return ItemStack.EMPTY;
@@ -242,6 +290,9 @@ public final class ShopTemplate {
             one.addProperty("stock_max", entry.stockMax);
             one.addProperty("sort", entry.sort);
             one.addProperty("rarity", entry.rarity);
+            if (entry.data != null && !entry.data.isBlank()) {
+                one.addProperty("data", entry.data);
+            }
             mallItemsJson.add(one);
         }
         mall.add("items", mallItemsJson);
@@ -254,6 +305,9 @@ public final class ShopTemplate {
             one.addProperty("item", entry.item);
             one.addProperty("count", entry.count);
             one.addProperty("value", entry.value);
+            if (entry.data != null && !entry.data.isBlank()) {
+                one.addProperty("data", entry.data);
+            }
             exchangeJson.add(one);
         }
         exchange.add("entries", exchangeJson);
@@ -285,6 +339,9 @@ public final class ShopTemplate {
             one.addProperty("count", offer.count);
             one.addProperty("price", offer.price);
             one.addProperty("rarity", offer.rarity);
+            if (offer.data != null && !offer.data.isBlank()) {
+                one.addProperty("data", offer.data);
+            }
             one.addProperty("amount", offer.amount);
             array.add(one);
         }
@@ -365,6 +422,7 @@ public final class ShopTemplate {
                 entry.stockMax = optInt(one, "stock_max", -1);
                 entry.sort = optInt(one, "sort", 0);
                 entry.rarity = optString(one, "rarity", Rarity.COMMON.id());
+                entry.data = optString(one, "data", "");
                 t.mallItems.add(entry);
             }
         }
@@ -379,6 +437,7 @@ public final class ShopTemplate {
                 entry.item = optString(one, "item", "");
                 entry.count = clamp(optInt(one, "count", 1), 1, 64);
                 entry.value = Math.max(0L, optLong(one, "value", 0L));
+                entry.data = optString(one, "data", "");
                 t.exchangeEntries.add(entry);
             }
         }
@@ -415,6 +474,7 @@ public final class ShopTemplate {
             offer.count = clamp(optInt(one, "count", 1), 1, 64);
             offer.price = Math.max(0L, optLong(one, "price", 0L));
             offer.rarity = optString(one, "rarity", Rarity.COMMON.id());
+            offer.data = optString(one, "data", "");
             offer.amount = optInt(one, "amount", 0);
             into.add(offer);
         }
