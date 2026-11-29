@@ -6439,7 +6439,7 @@ public final class ShopManager {
         ShopSavedData data = data(player.server);
         String name = tag.getString("name");
         cn.autoforged.module_shop.config.ShopTemplate template =
-                cn.autoforged.module_shop.shop.TemplateService.extract(data, name);
+                cn.autoforged.module_shop.shop.TemplateService.extract(data, name, player.server.registryAccess());
         CompoundTag out = new CompoundTag();
         out.putString("kind", "cfg_export");
         out.putString("json", template.toJson().toString());
@@ -6455,7 +6455,7 @@ public final class ShopManager {
         ShopSavedData data = data(player.server);
         String name = tag.getString("name");
         cn.autoforged.module_shop.config.ShopTemplate template =
-                cn.autoforged.module_shop.shop.TemplateService.extract(data, name);
+                cn.autoforged.module_shop.shop.TemplateService.extract(data, name, player.server.registryAccess());
         CompoundTag out = new CompoundTag();
         out.putString("kind", "cfg_save_default");
         out.putString("json", template.toJson().toString());
@@ -6483,7 +6483,7 @@ public final class ShopManager {
         }
         ShopSavedData data = data(player.server);
         cn.autoforged.module_shop.shop.TemplateService.Preview preview =
-                cn.autoforged.module_shop.shop.TemplateService.preview(template, data);
+                cn.autoforged.module_shop.shop.TemplateService.preview(template, data, player.server.registryAccess());
         CompoundTag out = new CompoundTag();
         out.putString("kind", "cfg_preview");
         out.putString("json", json);
@@ -6513,7 +6513,7 @@ public final class ShopManager {
                 : cn.autoforged.module_shop.shop.TemplateService.Mode.REPLACE;
         ShopSavedData data = data(player.server);
         cn.autoforged.module_shop.shop.TemplateService.ApplyResult result =
-                cn.autoforged.module_shop.shop.TemplateService.apply(template, data, mode);
+                cn.autoforged.module_shop.shop.TemplateService.apply(template, data, mode, player.server.registryAccess());
         data.setDirty();
         broadcastSnapshots(player.server);
         notifyPlayer(player, Component.translatable("msg.module_shop.cfg_applied",
@@ -6540,7 +6540,7 @@ public final class ShopManager {
         }
         cn.autoforged.module_shop.shop.TemplateService.ApplyResult result =
                 cn.autoforged.module_shop.shop.TemplateService.apply(read.template(), data,
-                        cn.autoforged.module_shop.shop.TemplateService.Mode.REPLACE);
+                        cn.autoforged.module_shop.shop.TemplateService.Mode.REPLACE, player.server.registryAccess());
         data.templateInitDone = true;
         data.setDirty();
         broadcastSnapshots(player.server);

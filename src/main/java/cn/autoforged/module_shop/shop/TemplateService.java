@@ -58,7 +58,7 @@ public final class TemplateService {
     // ------------------------------------------------------------------ 世界 -> 模板
 
     /** 从世界数据提取模板（白名单）。 */
-    public static ShopTemplate extract(ShopSavedData data, String name) {
+    public static ShopTemplate extract(ShopSavedData data, String name, net.minecraft.core.HolderLookup.Provider registries) {
         ShopTemplate template = new ShopTemplate();
         template.modVersion = ShopTemplate.currentModVersion();
         template.createdAt = Instant.now().toString();
@@ -68,21 +68,21 @@ public final class TemplateService {
         template.shopWeights = copy(data.shopWeights);
         template.shopGuarantee = copy(data.shopGuarantee);
         for (ConfiguredOffer offer : data.shopPool) {
-            template.shopOffers.add(ShopTemplate.Offer.of(offer));
+            template.shopOffers.add(ShopTemplate.Offer.of(offer, registries));
         }
 
         template.buybackSlots = data.buybackSlotCount;
         template.buybackWeights = copy(data.buybackWeights);
         template.buybackGuarantee = copy(data.buybackGuarantee);
         for (ConfiguredOffer offer : data.buybackPool) {
-            template.buybackOffers.add(ShopTemplate.Offer.of(offer));
+            template.buybackOffers.add(ShopTemplate.Offer.of(offer, registries));
         }
 
         for (MallItem item : data.mallPool) {
-            template.mallItems.add(ShopTemplate.MallEntry.of(item));
+            template.mallItems.add(ShopTemplate.MallEntry.of(item, registries));
         }
         for (ExchangeEntry entry : data.exchangePool) {
-            template.exchangeEntries.add(ShopTemplate.Exchange.of(entry));
+            template.exchangeEntries.add(ShopTemplate.Exchange.of(entry, registries));
         }
 
         template.signInEnabled = data.signInEnabled;
@@ -101,65 +101,70 @@ public final class TemplateService {
 
     /** 导出当前世界模板到 `exports/`；返回写出的文件（失败 {@code null}）。 */
     public static Path export(MinecraftServer server, ShopSavedData data, Path configDir, String name) {
-        ShopTemplate template = extract(data, name);
+        ShopTemplate template = extract(data, name, server.registryAccess());
         return ShopTemplateStore.exportTo(configDir, template, "moduleshop_shop");
     }
 
     /** 把当前世界模板写进默认文件 `shop_config.json`（作为"客户端默认模板/整合包模板"）。 */
     public static String saveAsDefault(ShopSavedData data, Path configDir, String name) {
-        ShopTemplate template = extract(data, name);
+        ShopTemplate template = extract(data, name, server.registryAccess());
         return ShopTemplateStore.write(ShopTemplateStore.defaultFile(configDir), template);
     }
 
     // ------------------------------------------------------------------ 模板 -> 世界
 
     /** 统计预览信息（不改世界数据）。 */
-    public static Preview preview(ShopTemplate template, ShopSavedData data) {
+    public static Preview preview(ShopTemplate template, ShopSavedData data,
+            net.minecraft.core.HolderLookup.Provider registries) {
         int total = 0;
         int valid = 0;
         int invalid = 0;
         int conflicts = 0;
 
-        Set<String> existingShop = ids(data.shopPool);
-        Set<String> existingBuyback = ids(data.buybackPool);
-        Set<String> existingMall = mallIds(data.mallPool);
+        // 用「物品 ID + 组件数据」做键：同 ID 不同变体（TACZ 子弹、神化宝石…）不会被当成同一个商品。
+        Set<String> existingShop = keys(data.shopPool, registries);
+        Set<String> existingBuyback = keys(data.buybackPool, registries);
+        Set<String> existingMall = mallKeys(data.mallPool, registries);
 
         for (ShopTemplate.Offer offer : template.shopOffers) {
             total++;
-            if (ShopTemplate.stackOf(offer.item, offer.count).isEmpty()) {
+            ItemStack stack = stackOf(offer, registries);
+            if (stack.isEmpty()) {
                 invalid++;
             } else {
                 valid++;
-                if (existingShop.contains(offer.item)) {
+                if (existingShop.contains(keyOf(stack, registries))) {
                     conflicts++;
                 }
             }
         }
         for (ShopTemplate.Offer offer : template.buybackOffers) {
             total++;
-            if (ShopTemplate.stackOf(offer.item, offer.count).isEmpty()) {
+            ItemStack stack = stackOf(offer, registries);
+            if (stack.isEmpty()) {
                 invalid++;
             } else {
                 valid++;
-                if (existingBuyback.contains(offer.item)) {
+                if (existingBuyback.contains(keyOf(stack, registries))) {
                     conflicts++;
                 }
             }
         }
         for (ShopTemplate.MallEntry entry : template.mallItems) {
             total++;
-            if (ShopTemplate.stackOf(entry.item, entry.count).isEmpty()) {
+            ItemStack stack = stackOf(entry, registries);
+            if (stack.isEmpty()) {
                 invalid++;
             } else {
                 valid++;
-                if (existingMall.contains(entry.item)) {
+                if (existingMall.contains(keyOf(stack, registries))) {
                     conflicts++;
                 }
             }
         }
         for (ShopTemplate.Exchange entry : template.exchangeEntries) {
             total++;
-            if (ShopTemplate.stackOf(entry.item, entry.count).isEmpty()) {
+            if (stackOf(entry, registries).isEmpty()) {
                 invalid++;
             } else {
                 valid++;
@@ -174,7 +179,7 @@ public final class TemplateService {
      * <p>只写模板字段；运行数据（accounts / signIns / mallRecent / auctions / demands / redeemCodes）不动。
      * 无效物品**跳过并计数**，不会让整次导入失败。
      */
-    public static ApplyResult apply(ShopTemplate template, ShopSavedData data, Mode mode) {
+    public static ApplyResult apply(ShopTemplate template, ShopSavedData data, Mode mode, net.minecraft.core.HolderLookup.Provider registries) {
         if (template == null || data == null) {
             return new ApplyResult(0, 0, 0, 0, "invalid");
         }
@@ -198,9 +203,9 @@ public final class TemplateService {
             System.arraycopy(template.shopGuarantee, 0, data.shopGuarantee, 0,
                     Math.min(template.shopGuarantee.length, data.shopGuarantee.length));
         }
-        applied += mergeOffers(template.shopOffers, data.shopPool, replace);
+        applied += mergeOffers(template.shopOffers, data.shopPool, replace, registries);
         invalid += countInvalid(template.shopOffers);
-        duplicates += countDuplicates(template.shopOffers, data.shopPool, replace);
+        duplicates += countDuplicates(template.shopOffers, data.shopPool, replace, registries);
 
         // ---- 每日收购 ----
         if (replace) {
@@ -227,12 +232,12 @@ public final class TemplateService {
             data.mallPool.clear();
         }
         for (ShopTemplate.MallEntry entry : template.mallItems) {
-            MallItem item = entry.toMallItem();
+            MallItem item = entry.toMallItem(registries);
             if (item == null) {
                 invalid++;
                 continue;
             }
-            MallItem existing = findMall(data.mallPool, entry.item);
+            MallItem existing = findByKey(data.mallPool, keyOf(item.stack, registries), registries);
             if (existing != null) {
                 if (replace) {
                     data.mallPool.remove(existing);
@@ -257,12 +262,12 @@ public final class TemplateService {
             data.exchangePool.clear();
         }
         for (ShopTemplate.Exchange entry : template.exchangeEntries) {
-            ExchangeEntry converted = entry.toEntry();
+            ExchangeEntry converted = entry.toEntry(registries);
             if (converted == null) {
                 invalid++;
                 continue;
             }
-            ExchangeEntry existing = findExchange(data.exchangePool, entry.item);
+            ExchangeEntry existing = findExchangeByKey(data.exchangePool, keyOf(converted.stack, registries), registries);
             if (existing != null) {
                 existing.value = converted.value;
                 existing.stack = converted.stack;
@@ -336,7 +341,7 @@ public final class TemplateService {
                 }
                 return;
             }
-            ApplyResult applied = apply(result.template(), data, Mode.REPLACE);
+            ApplyResult applied = apply(result.template(), data, Mode.REPLACE, server.registryAccess());
             data.templateInitDone = true;
             data.setDirty();
             org.slf4j.LoggerFactory.getLogger("module_shop").info(
@@ -348,14 +353,16 @@ public final class TemplateService {
 
     // ------------------------------------------------------------------ 内部工具
 
-    private static int mergeOffers(List<ShopTemplate.Offer> source, List<ConfiguredOffer> target, boolean replace) {
+    private static int mergeOffers(List<ShopTemplate.Offer> source, List<ConfiguredOffer> target,
+            boolean replace, net.minecraft.core.HolderLookup.Provider registries) {
         int applied = 0;
         for (ShopTemplate.Offer offer : source) {
-            ConfiguredOffer converted = offer.toConfigured();
+            ConfiguredOffer converted = offer.toConfigured(registries);
             if (converted == null) {
                 continue;
             }
-            ConfiguredOffer existing = findByItem(target, offer.item);
+            String key = keyOf(converted.stack, registries);
+            ConfiguredOffer existing = findByKey(target, key, registries);
             if (existing != null) {
                 existing.price = converted.price;
                 existing.rarity = converted.rarity;
@@ -373,14 +380,16 @@ public final class TemplateService {
     private static int countInvalid(List<ShopTemplate.Offer> source) {
         int invalid = 0;
         for (ShopTemplate.Offer offer : source) {
-            if (ShopTemplate.stackOf(offer.item, offer.count).isEmpty()) {
+            boolean hasData = offer.data != null && !offer.data.isBlank();
+            if (!hasData && ShopTemplate.stackOf(offer.item, offer.count).isEmpty()) {
                 invalid++;
             }
         }
         return invalid;
     }
 
-    private static int countDuplicates(List<ShopTemplate.Offer> source, List<ConfiguredOffer> target, boolean replace) {
+    private static int countDuplicates(List<ShopTemplate.Offer> source, List<ConfiguredOffer> target,
+            boolean replace, net.minecraft.core.HolderLookup.Provider registries) {
         if (replace) {
             // 替换模式下"冲突"没有意义（旧内容本来就清空）
             return 0;
@@ -388,64 +397,94 @@ public final class TemplateService {
         int duplicates = 0;
         Set<String> seen = new HashSet<>();
         for (ShopTemplate.Offer offer : source) {
-            if (findByItem(target, offer.item) != null || !seen.add(offer.item)) {
+            ItemStack stack = stackOf(offer, registries);
+            if (stack.isEmpty()) {
+                continue;
+            }
+            String key = keyOf(stack, registries);
+            if (findByKey(target, key, registries) != null || !seen.add(key)) {
                 duplicates++;
             }
         }
         return duplicates;
     }
 
-    private static ConfiguredOffer findByItem(List<ConfiguredOffer> pool, String itemId) {
+    /** 模板条目对应的实际物品：优先用内嵌组件数据还原，失败再按 ID 重建。 */
+    private static ItemStack stackOf(ShopTemplate.Offer offer, net.minecraft.core.HolderLookup.Provider registries) {
+        ItemStack fromData = ShopTemplate.decodeData(offer.data, registries);
+        return fromData.isEmpty() ? ShopTemplate.stackOf(offer.item, offer.count) : fromData;
+    }
+
+    private static ItemStack stackOf(ShopTemplate.MallEntry entry, net.minecraft.core.HolderLookup.Provider registries) {
+        ItemStack fromData = ShopTemplate.decodeData(entry.data, registries);
+        return fromData.isEmpty() ? ShopTemplate.stackOf(entry.item, entry.count) : fromData;
+    }
+
+    private static ItemStack stackOf(ShopTemplate.Exchange entry, net.minecraft.core.HolderLookup.Provider registries) {
+        ItemStack fromData = ShopTemplate.decodeData(entry.data, registries);
+        return fromData.isEmpty() ? ShopTemplate.stackOf(entry.item, entry.count) : fromData;
+    }
+
+    /** 商品唯一键：物品 ID + 完整组件数据。同 ID 不同变体不会被合并成一条。 */
+    private static String keyOf(ItemStack stack, net.minecraft.core.HolderLookup.Provider registries) {
+        if (stack == null || stack.isEmpty()) {
+            return "";
+        }
+        return ShopTemplate.itemId(stack) + "|" + ShopTemplate.encodeData(stack, registries);
+    }
+
+    private static ConfiguredOffer findByKey(List<ConfiguredOffer> pool, String key,
+            net.minecraft.core.HolderLookup.Provider registries) {
         for (ConfiguredOffer offer : pool) {
-            if (itemId != null && itemId.equals(ShopTemplate.itemId(offer.stack))) {
+            if (key.equals(keyOf(offer.stack, registries))) {
                 return offer;
             }
         }
         return null;
     }
 
-    private static MallItem findMall(List<MallItem> pool, String itemId) {
+    private static MallItem findByKey(List<MallItem> pool, String key,
+            net.minecraft.core.HolderLookup.Provider registries) {
         for (MallItem item : pool) {
-            if (itemId != null && itemId.equals(ShopTemplate.itemId(item.stack))) {
+            if (key.equals(keyOf(item.stack, registries))) {
                 return item;
             }
         }
         return null;
     }
 
-    private static ExchangeEntry findExchange(List<ExchangeEntry> pool, String itemId) {
+    private static ExchangeEntry findExchangeByKey(List<ExchangeEntry> pool, String key,
+            net.minecraft.core.HolderLookup.Provider registries) {
         for (ExchangeEntry entry : pool) {
-            if (itemId != null && itemId.equals(ShopTemplate.itemId(entry.stack))) {
+            if (key.equals(keyOf(entry.stack, registries))) {
                 return entry;
             }
         }
         return null;
     }
 
-    private static Set<String> ids(List<ConfiguredOffer> pool) {
+    private static Set<String> keys(List<ConfiguredOffer> pool,
+            net.minecraft.core.HolderLookup.Provider registries) {
         Set<String> out = new HashSet<>();
         for (ConfiguredOffer offer : pool) {
-            out.add(ShopTemplate.itemId(offer.stack));
+            String key = keyOf(offer.stack, registries);
+            if (!key.isEmpty()) {
+                out.add(key);
+            }
         }
-        out.remove("");
         return out;
     }
 
-    private static Set<String> mallIds(List<MallItem> pool) {
+    private static Set<String> mallKeys(List<MallItem> pool,
+            net.minecraft.core.HolderLookup.Provider registries) {
         Set<String> out = new HashSet<>();
         for (MallItem item : pool) {
-            out.add(ShopTemplate.itemId(item.stack));
+            String key = keyOf(item.stack, registries);
+            if (!key.isEmpty()) {
+                out.add(key);
+            }
         }
-        out.remove("");
         return out;
-    }
-
-    private static int[] copy(int[] source) {
-        return source == null ? new int[0] : source.clone();
-    }
-
-    private static long[] copy(long[] source) {
-        return source == null ? new long[0] : source.clone();
     }
 
     private static void copyInto(int[] source, int[] target) {
