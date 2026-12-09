@@ -325,6 +325,15 @@ public final class MallPage implements ShopPage {
             V2.text(cv, ShopScreen.mallStockText(v).getString(), V2.FS_S, stockColor, cols[5][0], cy, cols[5][1],
                     Text.Align.RIGHT);
             float right = cols[6][0] + cols[6][1];
+            if (v.accessLocked) {
+                // 需求 10.4：锁定条目不显示价格/库存，也不提供购买入口，鼠标悬停显示原因。
+                V2.text(cv, "—", V2.FS_S, IOStyle.TEXT_3, cols[4][0], cy, cols[4][1], Text.Align.RIGHT);
+                V2.text(cv, "—", V2.FS_S, IOStyle.TEXT_3, cols[5][0], cy, cols[5][1], Text.Align.RIGHT);
+                TABLE.button(cv, row, "locked", PageKit.lockedLabel(), V2.Btn.DISABLED, right, ry, hover);
+                PageKit.lockTooltip(f.host(), f.mouseY() >= ry && f.mouseY() < ry + V2.ROW
+                        && f.mouseX() >= cols[1][0] && f.mouseX() < right, v.lockReason);
+                return;
+            }
             if (sold) {
                 TABLE.button(cv, row, "none", tr("gui.module_shop.v2.sold_out"), V2.Btn.DISABLED, right, ry, hover);
             } else {
@@ -353,6 +362,20 @@ public final class MallPage implements ShopPage {
             int rc = IOStyle.rarity(v.rarity);
             boolean fav = MallFavorites.contains(ShopScreen.mallItemId(v));
             CardGrid.cardBg(cv, cx, cy, cw, ch, hover, rc, fav && !sold, sold);
+            if (v.accessLocked) {
+                // 锁定也要保留图标和价格：只禁用购买入口，不让卡片变成空白。
+                float lockIcon = 16.0F;
+                f.host().items().add(v.stack, cx + (cw - lockIcon) * 0.5F, cy + 13.0F, lockIcon, true);
+                V2.text(cv, PageKit.lockedLabel(), V2.FS_XS, IOStyle.RED, cx + 15.0F, cy + 7.0F, cw - 19.0F,
+                        Text.Align.RIGHT);
+                V2.text(cv, cn.autoforged.module_shop.client.ui.ItemNames.display(v.stack), V2.FS_S,
+                        IOStyle.TEXT_3, cx + 3, cy + 34.5F, cw - 6, Text.Align.CENTER);
+                PriceSpec lockSpec = v.resolvePriceSpec();
+                PriceDisplay.drawCard(cv, f.host().items(), lockSpec, cx + 3, cy + 45.0F,
+                        cx + cw * 0.5F, cw - 6, 1.0F, IOStyle.TEXT, false);
+                PageKit.lockTooltip(f.host(), hover > 0.4F, v.lockReason);
+                return;
+            }
 
             float starCx = cx + 7.5F;
             float starCy = cy + 7.0F;
@@ -497,11 +520,14 @@ public final class MallPage implements ShopPage {
             }
             ClientShopData.MallView v = shown.get(hit.index());
             CompoundTag extra = new CompoundTag();
-            extra.putInt("index", v.shelf);
+            extra.putInt("index", v.serverIndex >= 0 ? v.serverIndex : v.shelf);
             if ("star".equals(hit.button())) {
                 if (button == 0) {
                     f.host().action("mall_star", extra);
                 }
+                return true;
+            }
+            if (v.accessLocked) {
                 return true;
             }
             if (button == 1) {
@@ -538,13 +564,16 @@ public final class MallPage implements ShopPage {
         }
         ClientShopData.MallView v = shown.get(hit.row());
         CompoundTag extra = new CompoundTag();
-        extra.putInt("index", v.shelf);
+        extra.putInt("index", v.serverIndex >= 0 ? v.serverIndex : v.shelf);
         float[][] cols = TABLE.cols();
         boolean onStar = mx >= cols[3][0] && mx < cols[3][0] + cols[3][1];
         if (onStar) {
             if (button == 0) {
                 f.host().action("mall_star", extra);
             }
+            return true;
+        }
+        if (v.accessLocked) {
             return true;
         }
         if (button == 1) {

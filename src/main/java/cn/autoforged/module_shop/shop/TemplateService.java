@@ -618,7 +618,21 @@ public final class TemplateService {
             }
         }
 
+        // 模板里的商品可能没带稳定 ID：统一补齐，保证目录 API 与附属拿到一致 ID。
+        data.ensureEntryIds();
+        // 模板里的 entry_id 是「复制」语义：与现有条目撞车时重新分配，保留首次出现的身份。
+        data.ensureUniqueEntryIds();
         data.setDirty();
+        // 模板导入属于整池变化：按本次真正应用的段发布 RELOADED（空 ID 列表 = 整池失效）。
+        if (included.contains(ExportSection.SHOP)) {
+            CatalogEvents.reloaded(cn.autoforged.module_shop.api.catalog.ShopScope.DAILY_SHOP);
+        }
+        if (included.contains(ExportSection.BUYBACK)) {
+            CatalogEvents.reloaded(cn.autoforged.module_shop.api.catalog.ShopScope.DAILY_BUYBACK);
+        }
+        if (included.contains(ExportSection.MALL)) {
+            CatalogEvents.reloaded(cn.autoforged.module_shop.api.catalog.ShopScope.MALL);
+        }
         int effectiveApplied = applied > 0 ? applied : configSectionsApplied;
         return new ApplyDetailedResult(
                 new ApplyResult(effectiveApplied, invalid, duplicates, removed, ""),

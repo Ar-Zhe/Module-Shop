@@ -24,7 +24,7 @@ package cn.autoforged.module_shop.api;
  */
 public final class ApiVersion {
     /** 当前 API 版本（语义化版本）。 */
-    public static final String API_VERSION = "1.5.0";
+    public static final String API_VERSION = "1.7.0";
     /** 主版本号：外部可用它做依赖检查。 */
     public static final int API_MAJOR = 1;
     /**
@@ -33,9 +33,15 @@ public final class ApiVersion {
      * 1.3 起新增 UI v2 物品层；
      * 1.5 起新增双账本/实体货币公共 API（{@link cn.autoforged.module_shop.api.view.CurrencyUnit} /
      * {@link cn.autoforged.module_shop.api.view.CurrencyTierView} 及 {@link EconomyApi} / {@link RewardApi} /
-     * {@link cn.autoforged.module_shop.api.client.AddonPageHost} 实体货币与附属默认货币扩展）。
+     * {@link cn.autoforged.module_shop.api.client.AddonPageHost} 实体货币与附属默认货币扩展）；
+     * 1.6 起新增附属扩展点（只增不改，没有附属注册时商店行为不变）：商品稳定 ID（{@code ShopItemView.entryId()}）、
+     * 只读商品目录 {@code api.catalog.ShopCatalogApi}（{@code ModuleShopApi.catalog()}）与目录变更事件
+     * {@code api.event.ShopCatalogChangedEvent}、服务端访问判定 SPI {@code api.access.ShopAccessPolicy} /
+     * {@code ShopAccessRegistry}、管理界面入口注册 {@code api.client.AdminExtensions}、管理员鉴权
+     * {@code api.AdminAuthApi}（{@code ModuleShopApi.adminAuth()}）；附属可在运行期用 {@code atLeast(1, 6)} 复核；
+     * 1.7 起新增管理页内嵌模块扩展点 {@code AdminExtensions.registerAdminPage}（只增不改）。
      */
-    public static final int API_MINOR = 5;
+    public static final int API_MINOR = 7;
 
     private ApiVersion() {
     }

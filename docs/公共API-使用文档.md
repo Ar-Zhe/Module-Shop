@@ -1,4 +1,4 @@
-# Module Shop 公共 API · 开发者使用文档（API 1.3.0）
+# Module Shop 公共 API · 开发者使用文档（API 1.6.0）
 
 > 适用：`module_shop` **1.0.0** 起（MC 1.21.1 / NeoForge 21.1.248）；附属页面需 1.0.3+，皮肤接口（API 1.2）需 1.0.4+
 > API 版本：`1.3.0`（1.3.0 新增 UI v2 列表视觉层 `client.ui.v2.V2` / `ListTable` 与附属物品层 `AddonPageHost.items()`，需 module_shop 1.1.0+；`ApiVersion.API_VERSION`，与模组版本独立；1.1.0 新增客户端扩展点 `ShopModules`，见第 10 节；
@@ -54,7 +54,7 @@ import cn.autoforged.module_shop.api.ModuleShopApi;
 | | `canSignToday(UUID)` | `boolean` | |
 | | `activities()` | `List<ActivityView>` | 活动日程（只读，按日期升序） |
 | `reward()` | `grantOnce(UUID, requestId, List<ItemStack>, long money, String reason)` | `ApiResult<Void>` | **幂等发奖** |
-| `shop()` | `dailyShop(UUID)` / `mall()` / `buyback(UUID)` | `List<ShopItemView>` | **只读**：商品/价格/库存/个人剩余量 |
+| `shop()` | `dailyShop(UUID)` / `mall()` / `buyback(UUID)` | `List<ShopItemView>` | **只读**：商品/价格/库存/个人剩余量（`ShopItemView.entryId()` 为稳定 ID） |
 | | `buyDaily(UUID, index, count, expectedPrice)` | `ApiResult<Void>` | 购买每日商店（**需在线**；价格复核） |
 | | `buyMall(UUID, index, count, expectedPrice)` | `ApiResult<Void>` | 购买购物城（同上） |
 | | `sellBuyback(UUID, index, count)` | `ApiResult<Void>` | 卖给每日收购（**需在线**） |
@@ -63,6 +63,10 @@ import cn.autoforged.module_shop.api.ModuleShopApi;
 | | `createDemand(UUID, List<ItemStack> wanted, money)` | `ApiResult<String>` | 发起求购（**需在线**，会托管金币+副手物） |
 | | `cancelDemand(UUID, demandId)` | `ApiResult<Void>` | 撤销自己的求购（**需在线**） |
 | | `stallList(UUID, stallIndex, slot, count, price)` | `ApiResult<Void>` | 背包槽位物品上架到摊位（**需在线**） |
+
+| `catalog()` | `entries(ShopScope)` / `find(ShopScope, String)` | `List<CatalogEntryView>` / `Optional<CatalogEntryView>` | 只读配置池；按稳定 ID 查条目（API 1.6） |
+| | `invalidatePlayerView(UUID)` / `invalidateAllViews()` | `void` | 清购物城下发缓存，改完策略后调用（API 1.6） |
+| `adminAuth()` | `canEditAdmin(ServerPlayer)` / `requireUnlockedAdmin(ServerPlayer)` | `boolean` | 管理权限 / 权限+密码锁校验（API 1.6） |
 
 ## 4. 返回码
 
@@ -182,6 +186,7 @@ ModuleShopApi.events().addListener((SignInCompletedEvent e) -> { ... });
 | `DemandCreatedEvent` | `shop().createDemand` 成功（第五批） | `playerId, demandId, rewardMoney, lineCount` |
 | `StallListedEvent` | `shop().stallList` 成功（第五批） | `playerId, stallIndex, stack, count, price` |
 | `SignInCompletedEvent` | 签到成功（含自动签到） | `playerId, day, streak, money` |
+| `ShopCatalogChangedEvent` | 条目增删改、模板应用、`/shop reload`（API 1.6） | `scope, kind（ADDED/REMOVED/UPDATED/RELOADED）, affectedEntryIds` |
 
 > 已知边界：商店内部**扣钱**（购买/收购）不走 `credit`，目前**不**发布 `BalanceChangedEvent`；
 > 第二批只覆盖「加钱」与 API 扣钱。若需要覆盖全部扣款，需要把各业务扣款统一到一个 `debit()` 入口（列入后续批次）。
@@ -292,5 +297,95 @@ Text.drawLine(canvas, title, ShopTheme.bold(), Text.TITLE, 0xFFFFFFFF, x, y + 13
 - `client.ui.v2.V2`：尺寸常量（`ROW` 行高、`HEAD` 表头、`BAR` 工具条、`FOOT` 底栏、`FS*` 字号）与小部件（`button`、`tag`、`segmented`、`check`、`filterItem`、`bar`、`foot`、`empty`、`tableHead`、`columns`、`iconButton`），颜色随皮肤。
 - `client.ui.v2.ListTable`：统一表格（排序表头、平滑滚动、悬停、行内按钮 `button(...)`、点击 `click(...)` 返回 `Hit(row, buttonId)`）。实例放在静态字段里，界面重建后滚动位置保留。
 - `AddonPageHost.items()`：物品层，`items().add(stack, x, y, size, decorations)` 登记物品图标，商店统一画并处理悬停提示 / JEI。旧版主模组返回 null。
+
+## 11. 商店目录与访问策略（API 1.6）
+
+### 11.1 稳定条目 ID
+
+每个商品条目都有自己的稳定 ID（`e-` 前缀 + 32 位十六进制），用于跨「重排 / 改价 / 存档读入」识别同一件商品。附属模组**不要用下标**做长期标识。
+
+- `shop().dailyShop/mall/buyback` 返回的 `ShopItemView` 新增 `entryId()`；旧的 5 参构造器仍然可用，此时 `entryId()` 是空串（100% 源码/二进制兼容）。
+- 旧存档（没有 ID）载入时由 `ShopSavedData.ensureEntryIds()` 自动补齐，已有 ID 永不变更；第一次保存后写回存档。
+- 模板 JSON 新增可选 `entry_id` 字段（`format_version` 仍为 3）；旧模板读入后为空串，应用模板时合并到既有条目会保留原 ID。
+
+### 11.2 目录 API
+
+```java
+for (CatalogEntryView e : ModuleShopApi.catalog().entries(ShopScope.MALL)) {
+    // e.entryId() / e.stack() / e.price() / e.stock() / e.unlimited()
+}
+ModuleShopApi.catalog().find(ShopScope.DAILY_SHOP, "e-1a2b3c...");
+```
+
+- `entries(scope)`：只读快照，读的是**配置池**（`shopPool` / `buybackPool` / `mallPool`），不含玩家个人每日刷新结果。
+- `find(scope, entryId)`：按稳定 ID 查单个条目，找不到返回 `Optional.empty()`。
+- `invalidatePlayerView(UUID)` / `invalidateAllViews()`：清掉服务端下发给该玩家（或全体）的购物城缓存，下一次发包重算；改完策略/库存后调用。
+- 商品池变化时主模组发布 `ShopCatalogChangedEvent`，建议在监听器里丢弃本地索引并重建。
+
+### 11.3 访问策略（条件解锁 / 隐藏）
+
+```java
+public final class MyPolicy implements ShopAccessPolicy {
+    @Override
+    public AccessDecision evaluate(ServerPlayer player, ShopScope scope, String entryId,
+                                   ItemStack stack, boolean authoritative) {
+        return meets(player) ? AccessDecision.ALLOW : AccessDecision.locked(Component.literal("需 VIP 3"));
+    }
+
+    @Override
+    public long playerViewFingerprint(ServerPlayer player, ShopScope scope) {
+        return vipLevel(player);
+    }
+}
+
+ShopAccessRegistry.register(new MyPolicy());
+```
+
+- 结果语义：`HIDDEN` 优先于 `LOCKED`，`LOCKED` 可带一条 `Component` 原因；同一商品多个策略时取最严格者，`LOCKED` 原因取第一个非空。
+- 策略抛异常（含 `LinkageError`）/ 返回 `null` 一律按 `ALLOW` 处理——**fail-open 是有意取舍**：附属出问题不能把商店锁死，所以策略里请自己做重活缓存。
+- 主模组对每件商品调用一次的频率：开界面一次、每次购买/收购终审一次（`authoritative = true`），注意保持轻量。
+- `playerViewFingerprint` 参与购物城视图哈希：玩家条件变化会让缓存自然失效，返回稳定的 `long` 即可。
+- **没有注册任何策略时**，过滤逻辑整体短路，商品与行为与 1.5 完全一致。
+- 每日商店 / 每日收购按下标寻址，所以服务端只把锁定原因下发给客户端（`accessLocked` / `lockReason`），`HIDDEN` 在抽卡阶段就被排除；购物城下发的下标字段是 `index`，`HIDDEN` 直接剥离不会串位。
+
+### 11.4 目录变化事件
+
+```java
+ModuleShopApi.events().addListener((ShopCatalogChangedEvent e) -> {
+    // e.scope() / e.kind()（ADDED / REMOVED / UPDATED / RELOADED）/ e.affectedEntryIds()
+});
+```
+
+在增删改成功之后、模板应用与 `/shop reload` 之后发布；`RELOADED` 表示整池失效（`affectedEntryIds()` 为空）。监听器抛错只写日志，不影响业务。
+
+## 12. 管理端扩展与管理鉴权（API 1.6）
+
+### 12.1 往管理界面挂按钮
+
+```java
+AdminExtensions.register(new AdminExtensions.Action(
+        "tags_batch",                       // id：^[a-z0-9_]{1,48}$，首个注册生效
+        () -> "批量打标签",                  // 显示文案，可返回 null 退回 id
+        Set.of(AdminMode.SHOP),              // 适用的管理模式
+        ctx -> {                             // ctx.parentScreen() / ctx.currentMode() / ctx.isAdminUnlocked()
+            Minecraft.getInstance().setScreen(new MyScreen(ctx.parentScreen()));
+            return true;
+        }
+));
+```
+
+- 管理员页与旧版管理界面都会渲染已注册按钮，位置在原有全局按钮左侧 / 顶部按钮条末尾。
+- 点击已由 `ClientAdminAuth.guard(...)` 包裹，仍应在回调里自行判断 `ctx.hasAdminPermission()` / `ctx.isAdminUnlocked()`。
+- `visibleActions(mode, canAdmin)` 是只读视图，非管理员恒为空列表；`actions()` 返回不可变快照，请勿缓存。
+
+### 12.2 服务端鉴权
+
+```java
+if (!ModuleShopApi.adminAuth().requireUnlockedAdmin(player)) return;
+```
+
+- `canEditAdmin(player)`：只判断权限（OP / 权限节点），不判断密码锁。
+- `requireUnlockedAdmin(player)`：权限 + 管理密码锁是否已解锁；不通过时会给玩家发提示并弹出解锁界面，返回 `false`。**建议所有管理级网络包都先过这一关**。
+- 沿用 `ApiErrorCode.NO_PERMISSION` 表达拒绝，不需要新错误码。
 
 推荐版式：顶部 `V2.BAR` 高的工具条（标题 `FS_T` + 分段 / 搜索 + 右侧按钮），中间 `ListTable`，底部 `V2.foot(...)` 一行说明。

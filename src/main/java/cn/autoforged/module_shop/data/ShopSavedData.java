@@ -660,6 +660,8 @@ public final class ShopSavedData extends SavedData {
         data.sidebarLayout.setBrandIconId(layout.brandIconId());
 
         data.seedDefaultsIfEmpty();
+        data.ensureEntryIds();
+        data.ensureUniqueEntryIds();
         return data;
     }
 
@@ -743,6 +745,8 @@ public final class ShopSavedData extends SavedData {
     private static ShopSavedData create() {
         ShopSavedData data = new ShopSavedData();
         data.seedDefaultsIfEmpty();
+        data.ensureEntryIds();
+        data.ensureUniqueEntryIds();
         return data;
     }
 
@@ -751,6 +755,91 @@ public final class ShopSavedData extends SavedData {
     public static ShopSavedData get(MinecraftServer server) {
         DimensionDataStorage storage = server.overworld().getDataStorage();
         return storage.computeIfAbsent(FACTORY, FILE_ID);
+    }
+
+    /**
+     * 为三池中缺少稳定 ID 的条目生成 {@link EntryIds} 并写回（需求 2.1）。
+     *
+     * <p>已有 ID 的条目一律不动；只要补齐过就标记存档脏，下一次保存即落地。
+     * 旧存档/旧模板读入后由 {@link #load} 末尾调用，管理员新增条目后由调用方兜底，
+     * 保证 {@code entryId} 永远不会在内存里长期为空。
+     */
+    public void ensureEntryIds() {
+        boolean changed = false;
+        for (ConfiguredOffer offer : shopPool) {
+            if (offer != null && EntryIds.isBlank(offer.entryId)) {
+                offer.entryId = EntryIds.newId();
+                changed = true;
+            }
+        }
+        for (ConfiguredOffer offer : buybackPool) {
+            if (offer != null && EntryIds.isBlank(offer.entryId)) {
+                offer.entryId = EntryIds.newId();
+                changed = true;
+            }
+        }
+        for (MallItem item : mallPool) {
+            if (item != null && EntryIds.isBlank(item.entryId)) {
+                item.entryId = EntryIds.newId();
+                changed = true;
+            }
+        }
+        if (changed) {
+            setDirty();
+        }
+    }
+
+    /**
+     * 跨三池保证稳定 ID 唯一（需求 2.1/2.3、任务 8.2）。
+     *
+     * <p>旧存档合并、模板重复导入或手工粘贴都可能带来重复 ID。这里保留**第一次出现**的条目，
+     * 其余条目重新分配并记录警告：这样绑定/审计中的旧 ID 仍指向原条目，新副本也不会串绑。
+     * 不做全量重编号，避免破坏既有绑定。</p>
+     *
+     * @return 被重新分配 ID 的条目数
+     */
+    public int ensureUniqueEntryIds() {
+        List<String> ids = new ArrayList<>();
+        List<java.util.function.Consumer<String>> setters = new ArrayList<>();
+        for (ConfiguredOffer offer : shopPool) {
+            if (offer != null) {
+                ids.add(offer.entryId);
+                setters.add(id -> offer.entryId = id);
+            }
+        }
+        for (ConfiguredOffer offer : buybackPool) {
+            if (offer != null) {
+                ids.add(offer.entryId);
+                setters.add(id -> offer.entryId = id);
+            }
+        }
+        for (MallItem item : mallPool) {
+            if (item != null) {
+                ids.add(item.entryId);
+                setters.add(id -> item.entryId = id);
+            }
+        }
+        int repaired = 0;
+        // 新 ID 理论上可能与后面条目的已有 ID 撞车，所以按扫描结果重试几轮，直到没有冲突。
+        for (int pass = 0; pass < 4; pass++) {
+            int[] bad = EntryIds.collisionIndexes(ids);
+            if (bad.length == 0) {
+                break;
+            }
+            for (int index : bad) {
+                String fresh = EntryIds.newId();
+                ids.set(index, fresh);
+                setters.get(index).accept(fresh);
+                repaired++;
+            }
+        }
+        if (repaired > 0) {
+            org.slf4j.LoggerFactory.getLogger("module_shop").warn(
+                    "商品稳定 ID 出现重复或缺失（跨每日商店/每日收购/购物城），已为 {} 条重新分配；"
+                            + "首次出现的条目保留原 ID，绑定与审计不会串到副本", repaired);
+            setDirty();
+        }
+        return repaired;
     }
 
     // ============================ 默认商品池 ============================

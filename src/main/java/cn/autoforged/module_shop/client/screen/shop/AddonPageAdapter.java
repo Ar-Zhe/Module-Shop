@@ -33,6 +33,15 @@ public final class AddonPageAdapter implements ShopPage {
     private final AddonPage page;
     private final java.util.function.Supplier<? extends Screen> fallback;
     private Host host;
+    /** init 是否已经跑完；没跑完时页面字段还没建，任何绘制/输入都必须跳过。 */
+    private volatile boolean ready;
+
+    /** 页面切走时把登记过的输入框全部隐藏，避免不可见的原版 EditBox 继续抢焦点。 */
+    public void hideInputs() {
+        if (this.ready && this.host != null) {
+            this.host.hideInputs();
+        }
+    }
 
     public AddonPageAdapter(String id, AddonPage page, java.util.function.Supplier<? extends Screen> fallback) {
         this.id = id;
@@ -47,6 +56,11 @@ public final class AddonPageAdapter implements ShopPage {
 
     private boolean broken() {
         return FAILED.contains(this.id);
+    }
+
+    /** 已初始化且未失效；AdminPage 在内嵌页首帧可能先拿到适配器、下一 tick 才 init。 */
+    public boolean ready() {
+        return this.ready && !broken();
     }
 
     /** 记录失败：只在第一次记日志并切到回退界面。 */
@@ -96,12 +110,14 @@ public final class AddonPageAdapter implements ShopPage {
             this.page.init(host(shop));
         } catch (Throwable error) {
             fail(error);
+        } finally {
+            this.ready = true;
         }
     }
 
     @Override
     public void render(Canvas canvas, PageFrame f) {
-        if (broken()) {
+        if (!ready()) {
             return;
         }
         int saved = canvas.save();
@@ -116,7 +132,7 @@ public final class AddonPageAdapter implements ShopPage {
 
     @Override
     public boolean mouseClicked(PageFrame f, double mouseX, double mouseY, int button) {
-        if (broken()) {
+        if (!ready()) {
             return false;
         }
         try {
@@ -129,7 +145,7 @@ public final class AddonPageAdapter implements ShopPage {
 
     @Override
     public void clickedOutside() {
-        if (broken()) {
+        if (!ready()) {
             return;
         }
         try {
@@ -141,7 +157,7 @@ public final class AddonPageAdapter implements ShopPage {
 
     @Override
     public boolean mouseReleased(PageFrame f, double mouseX, double mouseY, int button) {
-        if (broken()) {
+        if (!ready()) {
             return false;
         }
         try {
@@ -154,7 +170,7 @@ public final class AddonPageAdapter implements ShopPage {
 
     @Override
     public boolean mouseDragged(PageFrame f, double mouseX, double mouseY, int button, double dragX, double dragY) {
-        if (broken()) {
+        if (!ready()) {
             return false;
         }
         try {
@@ -167,7 +183,7 @@ public final class AddonPageAdapter implements ShopPage {
 
     @Override
     public boolean mouseScrolled(PageFrame f, double mouseX, double mouseY, double scrollY) {
-        if (broken()) {
+        if (!ready()) {
             return false;
         }
         try {
@@ -180,7 +196,7 @@ public final class AddonPageAdapter implements ShopPage {
 
     @Override
     public void cancelInput() {
-        if (broken()) {
+        if (!ready()) {
             return;
         }
         try {
@@ -192,7 +208,7 @@ public final class AddonPageAdapter implements ShopPage {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (broken()) {
+        if (!ready()) {
             return false;
         }
         try {
@@ -205,7 +221,7 @@ public final class AddonPageAdapter implements ShopPage {
 
     @Override
     public boolean keyReleased(int keyCode, int scanCode, int modifiers) {
-        if (broken()) {
+        if (!ready()) {
             return false;
         }
         try {
@@ -218,7 +234,7 @@ public final class AddonPageAdapter implements ShopPage {
 
     @Override
     public boolean charTyped(char codePoint, int modifiers) {
-        if (broken()) {
+        if (!ready()) {
             return false;
         }
         try {
@@ -231,7 +247,7 @@ public final class AddonPageAdapter implements ShopPage {
 
     @Override
     public boolean isInputFocused() {
-        if (broken()) {
+        if (!ready()) {
             return false;
         }
         try {
@@ -244,9 +260,17 @@ public final class AddonPageAdapter implements ShopPage {
 
     private static final class Host implements AddonPageHost {
         private final ShopHost shop;
+        private final List<EditBox> inputs = new ArrayList<>();
 
         Host(ShopHost shop) {
             this.shop = shop;
+        }
+
+        void hideInputs() {
+            for (EditBox box : this.inputs) {
+                box.setFocused(false);
+                box.setVisible(false);
+            }
         }
 
         @Override
@@ -261,6 +285,7 @@ public final class AddonPageAdapter implements ShopPage {
 
         @Override
         public void registerInput(EditBox box) {
+            this.inputs.add(box);
             this.shop.registerInput(box);
         }
 

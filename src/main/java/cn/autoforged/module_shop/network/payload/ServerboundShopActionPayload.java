@@ -39,6 +39,15 @@ public record ServerboundShopActionPayload(int syncId, int index, int total, byt
         if (tag == null) {
             return;
         }
+        // 需求 13：购买/收购附非零随机 nonce，服务端据此丢弃重发/连点造成的重复提交（写法同 AuctionClient）。
+        String action = tag.getString("action");
+        if ("buy_shop".equals(action) || "buy_mall".equals(action) || "sell_buyback".equals(action)) {
+            long nonce;
+            do {
+                nonce = java.util.concurrent.ThreadLocalRandom.current().nextLong();
+            } while (nonce == 0L);
+            tag.putLong("nonce", nonce);
+        }
         byte[] raw = NbtTransport.compress(tag);
         int total = NbtTransport.chunkCount(raw.length);
         int id = NEXT_ID.incrementAndGet() & 0x7FFFFFFF;

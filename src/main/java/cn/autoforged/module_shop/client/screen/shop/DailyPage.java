@@ -2,6 +2,7 @@ package cn.autoforged.module_shop.client.screen.shop;
 
 import cn.autoforged.module_shop.client.ClickSound;
 import cn.autoforged.module_shop.client.ClientShopData;
+import cn.autoforged.module_shop.client.DailyAddressing;
 import cn.autoforged.module_shop.client.UIViewMode;
 import cn.autoforged.module_shop.client.screen.IOStyle;
 import cn.autoforged.module_shop.client.ui.render.Draw;
@@ -65,7 +66,7 @@ public final class DailyPage implements ShopPage {
     }
 
     private static boolean flipped(int index) {
-        return ClientShopData.dailyFlipped.contains(index);
+        return index >= 0 && index < ClientShopData.dailyShop.size() && ClientShopData.dailyShop.get(index).flipped;
     }
 
     private static boolean matchesEntry(DailyShopEntry e, boolean fl) {
@@ -202,6 +203,20 @@ public final class DailyPage implements ShopPage {
             boolean fl = flipped(index);
             String rarity = Component.translatable(e.rarity.translationKey()).getString();
             float right = cols[6][0] + cols[6][1];
+            if (e.accessLocked) {
+                // 需求 10.4：被策略锁定的条目只展示内容与锁定标记，不提供翻牌/购买入口。
+                f.host().items().add(e.stack, cols[0][0], ry + (V2.ROW - V2.ICON) / 2, V2.ICON, true);
+                V2.text(cv, cn.autoforged.module_shop.client.ui.ItemNames.display(e.stack), V2.FS, IOStyle.TEXT_3,
+                        cols[1][0], cy, cols[1][1], Text.Align.LEFT);
+                V2.bold(cv, rarity, V2.FS_S, rc, cols[2][0], cy, cols[2][1], Text.Align.LEFT);
+                for (int i = 3; i <= 5; i++) {
+                    V2.text(cv, "—", V2.FS_S, IOStyle.TEXT_3, cols[i][0], cy, cols[i][1], Text.Align.RIGHT);
+                }
+                TABLE.button(cv, row, "locked", PageKit.lockedLabel(), V2.Btn.DISABLED, right, ry, hover);
+                PageKit.lockTooltip(f.host(), f.mouseY() >= ry && f.mouseY() < ry + V2.ROW
+                        && f.mouseX() >= cols[1][0] && f.mouseX() < right, e.lockReason);
+                return;
+            }
             if (!fl) {
                 Draw.fill(cv, cols[0][0], ry + (V2.ROW - V2.ICON) / 2, V2.ICON, V2.ICON, 2, Draw.alpha(rc, 0.18F));
                 V2.bold(cv, "?", V2.FS, rc, cols[0][0], cy, V2.ICON, Text.Align.CENTER);
@@ -275,6 +290,17 @@ public final class DailyPage implements ShopPage {
                 cv.translate(-midX, -midY);
             }
             try {
+                if (e.accessLocked) {
+                    CardGrid.cardBg(cv, cx, cy, cw, ch, hover, rc, false, true);
+                    V2.bold(cv, rarity, V2.FS_XS, rc, cx + 4, cy + 7.0F, cw - 8, Text.Align.LEFT);
+                    f.host().items().add(e.stack, cx + (cw - 16.0F) * 0.5F, cy + 13.0F, 16.0F, true);
+                    V2.text(cv, cn.autoforged.module_shop.client.ui.ItemNames.display(e.stack), V2.FS_S,
+                            IOStyle.TEXT_3, cx + 3, cy + 34.5F, cw - 6, Text.Align.CENTER);
+                    V2.bold(cv, PageKit.lockedLabel(), V2.FS, IOStyle.RED, cx + 3, cy + 45.0F, cw - 6,
+                            Text.Align.CENTER);
+                    PageKit.lockTooltip(f.host(), hover > 0.4F, e.lockReason);
+                    return;
+                }
                 if (!flipped(index) || t < 0.5F) {
                     CardGrid.cardBg(cv, cx, cy, cw, ch, hover, rc, true, false);
                     V2.bold(cv, rarity, V2.FS_XS, rc, cx + 4, cy + 7.0F, cw - 8, Text.Align.LEFT);
@@ -351,7 +377,7 @@ public final class DailyPage implements ShopPage {
                 for (int i = 0; i < ClientShopData.dailyShop.size(); i++) {
                     if (!flipped(i)) {
                         CompoundTag extra = new CompoundTag();
-                        extra.putInt("index", i);
+                        DailyAddressing.shop(extra, ClientShopData.dailyShop.get(i), i);
                         f.host().action("flip_shop", extra);
                     }
                 }
@@ -370,13 +396,16 @@ public final class DailyPage implements ShopPage {
                 return true;
             }
             int index = shown.get(hit.index());
+            if (ClientShopData.dailyShop.get(index).accessLocked) {
+                return true;
+            }
             if (!flipped(index) || "buy".equals(hit.button()) || "flip".equals(hit.button()) || hit.button() == null) {
                 if (flipped(index) && ClientShopData.dailyShop.get(index).remaining() <= 0) {
                     return true;
                 }
                 ClickSound.play();
                 CompoundTag extra = new CompoundTag();
-                extra.putInt("index", index);
+                DailyAddressing.shop(extra, ClientShopData.dailyShop.get(index), index);
                 if (flipped(index)) {
                     extra.putString("pay_channel",
                             PriceDisplay.resolveBuyChannel(ClientShopData.dailyShop.get(index).resolvePriceSpec(), 1));
@@ -393,6 +422,9 @@ public final class DailyPage implements ShopPage {
             return true;
         }
         int index = shown.get(hit.row());
+        if (ClientShopData.dailyShop.get(index).accessLocked) {
+            return true;
+        }
         ClickSound.play();
         CompoundTag extra = new CompoundTag();
         extra.putInt("index", index);

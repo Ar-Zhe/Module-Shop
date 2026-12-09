@@ -35,6 +35,8 @@ public final class ShopServerEvents {
             if (cn.autoforged.module_shop.Config.INSTANCE.templateInitEnabled.get()) {
                 cn.autoforged.module_shop.shop.TemplateService.initNewWorldIfNeeded(event.getServer());
             }
+            // 跨存档商品配置：默认模板优先；没有默认模板、商品池仍是种子默认时，套用本机上一次的镜像。
+            cn.autoforged.module_shop.shop.CatalogSync.restoreIfNeeded(event.getServer());
         } catch (Throwable error) {
             // 初始化失败绝不阻断服务器启动，但保留警告日志方便排查
             org.slf4j.LoggerFactory.getLogger("module_shop")
@@ -60,6 +62,8 @@ public final class ShopServerEvents {
                     org.slf4j.LoggerFactory.getLogger("module_shop")
                             .info("模板初始化已在配置中关闭（templateInitEnabled=false）");
                 }
+                // 单人游戏切换存档时 checkedServer 会变，这里同样补一次跨存档商品配置恢复。
+                cn.autoforged.module_shop.shop.CatalogSync.restoreIfNeeded(server);
             } catch (Throwable error) {
                 org.slf4j.LoggerFactory.getLogger("module_shop")
                         .warn("模板初始化调用失败：{}", error.toString(), error);
@@ -84,6 +88,8 @@ public final class ShopServerEvents {
             // 购物城：按「库存设置」的周期整店刷新库存（off 时立刻返回）。
             ShopManager.tickMallRefresh(server);
         }
+        // 商品池改动 → 跨存档镜像写盘（合并到本 tick，批量导入上千件也只写一次）。
+        cn.autoforged.module_shop.shop.CatalogSync.tick(server);
         // 放在最后：把本 tick 里所有 broadcastSnapshots 请求合并成一次下发。
         ShopManager.flushBroadcastSnapshots(server);
     }

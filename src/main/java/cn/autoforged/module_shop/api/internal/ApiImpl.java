@@ -2,6 +2,8 @@ package cn.autoforged.module_shop.api.internal;
 
 import cn.autoforged.module_shop.Config;
 import net.minecraft.nbt.CompoundTag;
+import cn.autoforged.module_shop.api.AdminAuthApi;
+import org.jetbrains.annotations.Nullable;
 import cn.autoforged.module_shop.api.ApiErrorCode;
 import cn.autoforged.module_shop.api.ApiResult;
 import cn.autoforged.module_shop.api.DailyApi;
@@ -11,6 +13,9 @@ import cn.autoforged.module_shop.api.ItemDeliveryApi;
 import cn.autoforged.module_shop.api.MailApi;
 import cn.autoforged.module_shop.api.RewardApi;
 import cn.autoforged.module_shop.api.ShopApi;
+import cn.autoforged.module_shop.api.catalog.CatalogEntryView;
+import cn.autoforged.module_shop.api.catalog.ShopCatalogApi;
+import cn.autoforged.module_shop.api.catalog.ShopScope;
 import cn.autoforged.module_shop.api.ModuleShopApi;
 import cn.autoforged.module_shop.api.view.BalanceView;
 import cn.autoforged.module_shop.api.view.CurrencyTierView;
@@ -19,6 +24,7 @@ import cn.autoforged.module_shop.api.view.MailInfo;
 import cn.autoforged.module_shop.api.view.ShopItemView;
 import cn.autoforged.module_shop.api.view.SignInView;
 import cn.autoforged.module_shop.api.view.TransactionInfo;
+import cn.autoforged.module_shop.data.ConfiguredOffer;
 import cn.autoforged.module_shop.data.DailyBuybackEntry;
 import cn.autoforged.module_shop.data.DailyShopEntry;
 import cn.autoforged.module_shop.data.MailEntry;
@@ -34,9 +40,11 @@ import cn.autoforged.module_shop.shop.currency.PhysicalCurrencyConfig.ResolvedTi
 import cn.autoforged.module_shop.shop.currency.PhysicalCurrencyEngine;
 import cn.autoforged.module_shop.shop.mail.MailTemplates;
 import cn.autoforged.module_shop.shop.ShopManager;
+import cn.autoforged.module_shop.shop.auth.AdminAuthService;
 import cn.autoforged.module_shop.shop.TransactionLog;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -85,6 +93,21 @@ public final class ApiImpl {
             return null;
         }
         return data(server).accounts().get(uuid);
+    }
+
+    /**
+     * 取账户，并补上 {@code uuidForEvents}。
+     *
+     * <p>读档重建的账户不会自动带这个字段（只有 {@code ShopSavedData.account(uuid)} 才会顺手赋上），
+     * 而 {@code ShopManager.credit/debit} 靠它决定要不要发布 {@code BalanceChangedEvent}。
+     * 这里统一补齐，否则通过公共 API 改钱时附属模组收不到余额变更通知。
+     */
+    private static PlayerAccount accountForEvents(MinecraftServer server, UUID uuid) {
+        PlayerAccount account = account(server, uuid);
+        if (account != null) {
+            account.uuidForEvents = uuid;   // 不写存档，只用于事件/日志反查
+        }
+        return account;
     }
 
     private static void notifyOnline(MinecraftServer server, UUID uuid, Component message) {
@@ -141,7 +164,7 @@ public final class ApiImpl {
             if (amount <= 0L) {
                 return ApiResult.fail(ApiErrorCode.INVALID_ARGUMENT, "amount 必须 > 0（支出请用 take）");
             }
-            PlayerAccount account = account(server, target);
+            PlayerAccount account = accountForEvents(server, target);
             if (account == null) {
                 return ApiResult.fail(ApiErrorCode.UNKNOWN_PLAYER, "找不到该玩家的账户");
             }
@@ -162,6 +185,8 @@ public final class ApiImpl {
                     amount, account.balance, safeReason(reason));
             data(server).setDirty();
             notifyOnline(server, target, Component.translatable("msg.module_shop.received_money", credited));
+            // 在线玩家立即重推快照，否则顶栏余额会停在旧值，直到下次有人触发快照才“突然”变化。
+            ShopManager.refreshOnline(server, target);
             return ApiResult.ok(credited);
         }
 
@@ -178,7 +203,7 @@ public final class ApiImpl {
             if (amount <= 0L) {
                 return ApiResult.fail(ApiErrorCode.INVALID_ARGUMENT, "amount 必须 > 0（收入请用 add）");
             }
-            PlayerAccount account = account(server, target);
+            PlayerAccount account = accountForEvents(server, target);
             if (account == null) {
                 return ApiResult.fail(ApiErrorCode.UNKNOWN_PLAYER, "找不到该玩家的账户");
             }
@@ -188,14 +213,17 @@ public final class ApiImpl {
                         "余额不足：需要 " + amount + "，现有 " + account.balance);
             }
             long beforeBalance = account.balance;
-            account.balance -= amount;
+            // 走统一扣款入口：与商店 / 拍卖 / 交易同一条路径（余额终审 + BalanceChangedEvent），
+            // 不再自己 `account.balance -= amount`，避免这里成为第二条“直接改钱”的写路径。
+            if (ShopManager.debit(account, amount, safeReason(reason)) < 0L) {
+                return ApiResult.fail(ApiErrorCode.INSUFFICIENT_FUNDS,
+                        "余额不足：需要 " + amount + "，现有 " + beforeBalance);
+            }
             TransactionLog.record(server, target, TransactionLog.EXTERNAL, "API",
                     -amount, account.balance, safeReason(reason));
-            // 事件：余额变化（扣钱方向）
-            cn.autoforged.module_shop.api.event.ApiEvents.post(
-                    new cn.autoforged.module_shop.api.event.BalanceChangedEvent(
-                            target, beforeBalance, account.balance, -amount, safeReason(reason)));
             data(server).setDirty();
+            // 扣钱同样要立刻同步界面，否则玩家会看到旧余额，过一阵才“莫名其妙”变少。
+            ShopManager.refreshOnline(server, target);
             return ApiResult.ok(amount);
         }
 
@@ -363,7 +391,7 @@ public final class ApiImpl {
                 return ApiResult.fail(ApiErrorCode.INVALID_ARGUMENT, "amount 必须 > 0（支出请用 take）");
             }
             if (unit == null || !unit.physical()) {
-                PlayerAccount account = account(server, target);
+                PlayerAccount account = accountForEvents(server, target);
                 if (account == null) {
                     return ApiResult.fail(ApiErrorCode.UNKNOWN_PLAYER, "找不到该玩家的账户");
                 }
@@ -409,16 +437,8 @@ public final class ApiImpl {
         @Override
         public ApiResult<Long> take(UUID target, CurrencyUnit unit, long amount, String reason) {
             if (unit == null || !unit.physical()) {
-                ApiResult<Long> res = take(target, amount, reason);
-                if (res.isOk()) {
-                    MinecraftServer server = serverOrNull();
-                    ServerPlayer online = server == null || target == null
-                            ? null : server.getPlayerList().getPlayer(target);
-                    if (online != null) {
-                        ShopManager.sendSnapshot(online, null, true);
-                    }
-                }
-                return res;
+                // 星币账本：take(UUID, long, String) 内部已经负责余额扣减、流水、事件与在线快照刷新。
+                return take(target, amount, reason);
             }
             MinecraftServer server = serverOrNull();
             ApiResult<Void> guard = checkThread(server);
@@ -778,8 +798,8 @@ public final class ApiImpl {
                     index++;
                     continue;
                 }
-                out.add(view("daily-" + index, entry.stack, entry.price, entry.remaining(),
-                        entry.limit <= 0));
+                out.add(view("daily-" + index, entry.sourceOfferId, entry.stack, entry.price,
+                        entry.remaining(), entry.limit <= 0));
                 index++;
             }
             return out;
@@ -799,7 +819,8 @@ public final class ApiImpl {
                     index++;
                     continue;
                 }
-                out.add(view("mall-" + index, item.stack, item.price, item.available(), item.unlimited()));
+                out.add(view("mall-" + index, item.entryId, item.stack, item.price, item.available(),
+                        item.unlimited()));
                 index++;
             }
             return out;
@@ -822,14 +843,16 @@ public final class ApiImpl {
                     index++;
                     continue;
                 }
-                out.add(view("buyback-" + index, entry.stack, entry.price, entry.remaining(), false));
+                out.add(view("buyback-" + index, entry.sourceOfferId, entry.stack, entry.price,
+                        entry.remaining(), false));
                 index++;
             }
             return out;
         }
 
-        private static ShopItemView view(String id, ItemStack stack, long price, int stock, boolean unlimited) {
-            return new ShopItemView(id, stack.copy(), price, stock, unlimited);
+        private static ShopItemView view(String id, String entryId, ItemStack stack, long price, int stock,
+                boolean unlimited) {
+            return new ShopItemView(id, entryId, stack.copy(), price, stock, unlimited);
         }
 
         // ------------------------------------------------------------ 执行类（带校验）
@@ -1423,6 +1446,93 @@ public final class ApiImpl {
                 ShopManager.sendSnapshot(online, null, true);
             }
             return ApiResult.ok();
+        }
+    }
+
+    // ------------------------------------------------------------------ 商品目录（API 1.6）
+
+    /**
+     * 商品目录只读实现：直接读三池的**配置**定义（玩家每天抽到的实例不在这里），返回管理视角全量。
+     *
+     * <p>{@code entryId} 为空时（极旧运行中数据还没被 {@code ensureEntryIds} 补齐）照实返回空串，
+     * 附属应按「无稳定 ID」处理，**不要**回退成列表下标——下标会随增删移位，绑错商品。
+     */
+    /** 管理员权限查询：直接复用商店自身的判定与提示流程，不再维护第二套规则。 */
+    public static final class AdminAuth implements AdminAuthApi {
+        @Override
+        public boolean canEditAdmin(@Nullable ServerPlayer player) {
+            return AdminAuthService.canEditAdmin(player);
+        }
+
+        @Override
+        public boolean requireUnlockedAdmin(@Nullable ServerPlayer player) {
+            return ShopManager.requireUnlockedAdmin(player);
+        }
+    }
+
+    public static final class Catalog implements ShopCatalogApi {        @Override
+        public List<CatalogEntryView> entries(ShopScope scope) {
+            List<CatalogEntryView> out = new ArrayList<>();
+            MinecraftServer server = ModuleShopApi.server();
+            if (server == null || scope == null) {
+                return out;
+            }
+            ShopSavedData data = data(server);
+            switch (scope) {
+                case MALL -> {
+                    for (MallItem item : data.mallPool) {
+                        if (item == null || item.stack == null || item.stack.isEmpty()) {
+                            continue;
+                        }
+                        out.add(new CatalogEntryView(ShopScope.MALL, item.entryId, item.stack,
+                                item.price, item.stock, item.unlimited()));
+                    }
+                }
+                case DAILY_SHOP -> {
+                    for (ConfiguredOffer offer : data.shopPool) {
+                        if (offer == null || offer.stack == null || offer.stack.isEmpty()) {
+                            continue;
+                        }
+                        // 配置池的 amount 就是「每日可购买上限」，0 表示未配置（按场景默认值，视为不限量）。
+                        out.add(new CatalogEntryView(ShopScope.DAILY_SHOP, offer.entryId, offer.stack,
+                                offer.price, offer.amount, offer.amount <= 0));
+                    }
+                }
+                case DAILY_BUYBACK -> {
+                    for (ConfiguredOffer offer : data.buybackPool) {
+                        if (offer == null || offer.stack == null || offer.stack.isEmpty()) {
+                            continue;
+                        }
+                        // 收购侧 amount 是「每日可收购次数上限」，0 表示未配置（视为不限量）。
+                        out.add(new CatalogEntryView(ShopScope.DAILY_BUYBACK, offer.entryId, offer.stack,
+                                offer.price, offer.amount, offer.amount <= 0));
+                    }
+                }
+            }
+            return out;
+        }
+
+        @Override
+        public Optional<CatalogEntryView> find(ShopScope scope, String entryId) {
+            if (scope == null || entryId == null || entryId.isBlank()) {
+                return Optional.empty();
+            }
+            for (CatalogEntryView view : entries(scope)) {
+                if (entryId.equals(view.entryId())) {
+                    return Optional.of(view);
+                }
+            }
+            return Optional.empty();
+        }
+
+        @Override
+        public void invalidatePlayerView(UUID playerId) {
+            ShopManager.invalidateMallViews(playerId);
+        }
+
+        @Override
+        public void invalidateAllViews() {
+            ShopManager.invalidateAllMallViews();
         }
     }
 

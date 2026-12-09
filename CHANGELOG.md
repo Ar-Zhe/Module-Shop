@@ -1,10 +1,45 @@
 # 变更记录
 
-遵循 [语义化版本](https://semver.org/lang/zh-CN/)。模组版本与 API 版本独立维护（当前 API `1.5.0`）。
+遵循 [语义化版本](https://semver.org/lang/zh-CN/)。模组版本与 API 版本独立维护（当前 API `1.6.0`）。
 
 ## [1.8.5]
 
-跟进版本：与 1.8.4 功能一致，作为重新发布用的版本号（1.8.4 的 jar 与源码对应关系较杂，统一到 1.8.5 便于区分）。
+构建产物：`Module-Shop-1.8.5-for-NeoForge-1.21.1.jar` 与 `module_shop-1.8.5-api.jar`；MINOR 特性升级（公共 API 升至 `1.6.0`，`API_MAJOR` 仍为 1），向后兼容旧存档 / 配置 / 附属模组，保留历史全部版本 jar。
+
+### 新增（公共 API 1.6.0）
+
+- **稳定商品条目 ID**：`ConfiguredOffer` / `MallItem` 新增 `entryId`（`e-` 前缀），`ShopSavedData.ensureEntryIds()` 在载入、默认池初始化、模板应用后自动补齐空 ID，已有 ID 永不变更；旧存档读入即补、首次保存写回，空 ID 不落盘以保持旧格式字节兼容。`ShopItemView` 由 `record` 改为 `final class`（保留原 5 参构造器与全部访问器，新增 `entryId()`），`equals/hashCode/toString` 值语义不变，旧字节码仍可链接。
+- **商店目录 API**：新增 `api/catalog/{ShopScope, CatalogEntryView, ShopCatalogApi}` 与 `ModuleShopApi.catalog()`，只读暴露三个配置池（`MALL` / `DAILY_SHOP` / `DAILY_BUYBACK`），支持按稳定 ID 查找与购物城视图缓存失效（`invalidatePlayerView` / `invalidateAllViews`）。
+- **目录变化事件**：新增 `api/event/ShopCatalogChangedEvent`（`scope`、`kind = ADDED/REMOVED/UPDATED/RELOADED`、`affectedEntryIds`），由新增的 `shop/CatalogEvents` 在管理员增删改、购物城导入、模板应用与 `/shop reload` 成功后发布。
+- **访问策略（条件解锁 / 隐藏）**：新增 `api/access/{AccessState, AccessDecision, ShopAccessPolicy, ShopAccessRegistry}`；主模组在快照下发、购买/收购终审、每日抽卡与每日池同步处接入。语义为 `HIDDEN` > `LOCKED` > `ALLOW`，策略异常一律按 `ALLOW` 处理（fail-open，避免附属故障锁死商店）；未注册任何策略时过滤逻辑整体短路，行为与 1.8.4 完全一致。每日商店/收购按下标寻址故只下发 `accessLocked`/`lockReason` 不剥离，购物城下发 `index` 字段并按服务端下标购买，`HIDDEN` 直接剥离不会串位。
+- **管理端扩展点**：新增 `api/client/AdminExtensions`，附属模组可向管理员界面（新版管理页与旧版管理界面）注册按钮，点击自动经 `ClientAdminAuth.guard(...)` 包裹。
+- **管理员鉴权 API**：新增 `api/AdminAuthApi` 与 `ModuleShopApi.adminAuth()`（`canEditAdmin` / `requireUnlockedAdmin`），复用既有 `AdminAuthService` 与 `ShopManager.requireUnlockedAdmin` 规则（后者由 `private` 提升为 `public`，行为不变）。
+
+### 修复与加固
+
+- **购买/收购请求去重**：`handleActionInner` 对 `buy_shop` / `buy_mall` / `sell_buyback` 复用 `RequestGuard`，客户端 `ServerboundShopActionPayload` 为每次请求附带非零随机 `nonce`（与拍卖出价同一写法）；`nonce` 缺失（旧客户端/旧包）按旧行为放行。
+- **购买终审**：扣款前在 `synchronized (LOCK)` 内以 `authoritative = true` 重新判定访问策略，`HIDDEN` / `LOCKED` 时发提示并直接返回，杜绝快照过期导致的越权购买。
+- **购物城视图指纹**：`mallViewHash` 混入 `ShopAccessRegistry.viewFingerprint(viewer, MALL)`，玩家解锁条件变化会自然使缓存失效；新增 `ShopManager.invalidateMallViews(UUID)` / `invalidateAllMallViews()` 供目录 API 与附属调用。
+- **模板 `entry_id`**：`ShopTemplate` 的 `Offer` / `MallEntry` 新增可选 `entry_id`（`FORMAT_VERSION` 仍为 3），导出仅在有 ID 时写入，导入缺失则留空；`TemplateService.applyOffers` 合并既有条目时保留原 ID。
+- **客户端锁定标识**：`ClientShopData` 解析 `accessLocked` / `lockReason`（仅客户端字段，不入存档），UI v2 三个页面与旧版 `ShopScreen` 均显示「未解锁」徽标、悬停显示原因并拦截点击，购物城购买/批量购买改用服务端下标 `serverIndex`。
+- **修复「钱莫名其妙少了 / 顶栏与账单两个余额不一样」**：新增 `ShopManager.refreshOnline(server, uuid)`，在所有会改动钱包的路径后立即给在线玩家静默重推一次快照。原先只有商店/拍卖/摊位的成交路径会推快照，以下四条路径改完钱却不推，客户端顶栏余额会一直停在旧值，直到下次有人触发快照才「突然」变化：
+  - 公共 API `ModuleShopApi.economy().add()` / `take()`（含 HTTP `/players/{uuid}/add`、`/take` 与 KubeJS 调用）；
+  - 管理员发钱 `/shop admin money` 全量/指定目标，以及发放界面的金额部分（`GrantManager`）；
+  - 玩家面对面交易成交（`TradeManager`，双方余额与背包同时变化）；
+  - `economy().take()` 同时改为走统一扣款入口 `ShopManager.debit(...)`，不再自己 `account.balance -= amount`；并补上 `uuidForEvents`，避免读档重建的账户因该字段为空而丢掉 `BalanceChangedEvent`。
+- **排查提示**：`/shop admin history <玩家>` 的交易流水是唯一真相。若流水里没有多出来的扣款、`balanceAfter` 前后自洽，则钱没丢，只是界面缓存滞后（关掉商店再打开会立即拉全量快照对齐）。
+- **修复「每日商店 / 每日收购配置完保存，换个存档就看不到了」**：这不是保存失败，而是两个存储域——商品池存在世界存档（`world/data/module_shop_data.dat`），而出货箱规则、刷新价格、补货、手续费存在全局 `config/module_shop-common.toml`，所以换存档后「商品没了、但刷新价格还在」。新增跨存档同步，把两个口径对齐：
+  - 新增 `shop/CatalogSync`：管理员每次改动商品池（每日商店 / 收购 / 购物城 / 兑换，含品质权重、保底、每日格数）后，自动镜像到 `config/moduleshop/catalog_sync.mshop`（合并到下一 tick 落盘，批量导入上千件也只写一次）；
+  - 新存档启动时（商品仍是模组自带种子默认、且没有 `shop_config.*` 默认模板）自动从镜像恢复，不用手动操作；**默认模板优先**，绝不覆盖整合包作者显式分发的配置；
+  - 需要手动覆盖时：`/shop admin syncimport` 一键导回；打开「配置管理」时若发现本存档仍是默认商品而上一次的配置还在，会给管理员一条提示；
+  - 新增配置项 `shop_template.crossWorldCatalogSync`（默认 `true`），关掉即回到旧行为（商品池只跟存档走）；
+  - 「配置管理」页新增作用范围说明：商品池 / 权重 / 保底 = 本存档（已自动备份），刷新价格 / 补货 / 手续费 = 全服配置；
+  - 镜像只含商品域（`SHOP / BUYBACK / MALL / EXCHANGE` 四段），绝不涉及玩家余额、拍卖、求购、邮件、兑换码等运行数据。
+
+### 兼容性
+
+- 未安装任何访问策略附属时，商品可见性、购买流程与网络协议对客户端完全无感（新增字段均为可选，旧客户端缺 `nonce` 放行）。
+- 旧存档、旧模板、旧 API 字节码兼容；`API_MAJOR` 保持 1，`ApiVersion.atLeast(1, 6)` 可用于运行期能力探测。
 ## [1.8.4]
 
 构建产物：`Module-Shop-1.8.4-for-NeoForge-1.21.1.jar` 与 `module_shop-1.8.4-api.jar`；PATCH 修复，向后兼容旧存档 / 配置 / 附属模组，保留历史全部版本 jar。

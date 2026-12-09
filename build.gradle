@@ -146,6 +146,11 @@ dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
 
+    // 阶段2 起有的单元测试要直接引用 Minecraft 类型（CompoundTag / Component / ItemStack）。
+    // 主源码用 compileOnly 引入 Minecraft，测试编译期需要同一份 classpath，否则 compileTestJava 找不到 net.minecraft。
+    // 只加编译期，运行期仍由下面 test 任务的 classpath 提供（非 ASCII 分支同步 moddev 产物）。
+    testCompileOnly files(sourceSets.main.compileClasspath)
+
     // Example optional mod dependency with JEI
     // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime
     // We add the full version to localRuntime, not runtimeOnly, so that we do not publish a dependency on it
@@ -240,6 +245,11 @@ if (nonAsciiProjectPath) {
                 asciiRuntimeDeps,
                 fileTree(new File(asciiSafeRoot, 'mc-jars'))
         )
+    }
+} else {
+    // Minecraft、Gson、Brigadier、SLF4J、Skija 等只在 main 的 runtimeClasspath 里，原先只有上面的非 ASCII 路径分支会把它们加进测试 classpath，ASCII 路径下测试因此报 ClassNotFoundException，这里只给 test 任务补上。
+    tasks.named('test', Test).configure {
+        classpath += sourceSets.main.runtimeClasspath
     }
 }
 

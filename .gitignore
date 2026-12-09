@@ -41,3 +41,6 @@ repo/
 
 ### AtomLib 本地 Maven 输入（gradle/atomlib.gradle 自动下载） ###
 .atomlib/
+
+### 测试 classpath 补齐后，log4j 会在仓库根目录生成测试日志 ###
+/logs/

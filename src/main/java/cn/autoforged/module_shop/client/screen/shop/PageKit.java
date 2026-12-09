@@ -131,6 +131,29 @@ public final class PageKit {
         return ClientShopData.money(amount);
     }
 
+    // ------------------------------------------------------------------ 访问锁定
+
+    /** 锁定标记文字（表格「操作」列与卡片按钮共用）。 */
+    public static String lockedLabel() {
+        return Component.translatable("gui.module_shop.v2.locked").getString();
+    }
+
+    /** 服务端下发的锁定原因（Component JSON）；解析失败时退回通用提示。 */
+    public static Component lockReason(String json) {
+        if (json == null || json.isBlank()) {
+            return Component.translatable("msg.module_shop.access_locked");
+        }
+        var level = Minecraft.getInstance().level;
+        return cn.autoforged.module_shop.shop.AccessFilters.parseLockReason(json,
+                level == null ? null : level.registryAccess());
+    }
+
+    /** 鼠标停在锁定行/卡片上时显示原因提示（只显示，不改变任何交互状态）。 */
+    public static void lockTooltip(ShopHost host, boolean hovering, String json) {
+        if (hovering) {
+            host.textTooltip(lockReason(json));
+        }
+    }
     // ------------------------------------------------------------------ 自适应排版
 
     /**

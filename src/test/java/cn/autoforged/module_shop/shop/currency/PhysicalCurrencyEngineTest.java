@@ -404,17 +404,18 @@ class PhysicalCurrencyEngineTest {
     }
 
     @Test
-    @DisplayName("10. API 1.5.0 版本检测、附属默认实体币配置、maxPayableTierCount 与 resolveCurrency 校验")
+    @DisplayName("10. API 1.7.0 版本检测、附属默认实体币配置、maxPayableTierCount 与 resolveCurrency 校验")
     void api150AndAddonDefaultCurrency(@TempDir Path configDir) {
-        // ApiVersion 1.5.0 非内联运行期方法
-        assertEquals("1.5.0", cn.autoforged.module_shop.api.ApiVersion.API_VERSION);
+        // ApiVersion 1.7.0 非内联运行期方法
+        assertEquals("1.7.0", cn.autoforged.module_shop.api.ApiVersion.API_VERSION);
         assertEquals(1, cn.autoforged.module_shop.api.ApiVersion.API_MAJOR);
-        assertEquals(5, cn.autoforged.module_shop.api.ApiVersion.API_MINOR);
+        assertEquals(7, cn.autoforged.module_shop.api.ApiVersion.API_MINOR);
         assertEquals(1, cn.autoforged.module_shop.api.ApiVersion.runtimeMajor());
-        assertEquals(5, cn.autoforged.module_shop.api.ApiVersion.runtimeMinor());
+        assertEquals(7, cn.autoforged.module_shop.api.ApiVersion.runtimeMinor());
         assertTrue(cn.autoforged.module_shop.api.ApiVersion.atLeast(1, 5));
         assertTrue(cn.autoforged.module_shop.api.ApiVersion.atLeast(1, 3));
-        assertFalse(cn.autoforged.module_shop.api.ApiVersion.atLeast(1, 6));
+        assertTrue(cn.autoforged.module_shop.api.ApiVersion.atLeast(1, 7));
+        assertFalse(cn.autoforged.module_shop.api.ApiVersion.atLeast(1, 8));
         assertFalse(cn.autoforged.module_shop.api.ApiVersion.atLeast(2, 0));
 
         // CurrencyUnit / CurrencyTierView / EconomyApi / RewardApi / AddonPageHost 公共 API 1.5.0 签名守卫

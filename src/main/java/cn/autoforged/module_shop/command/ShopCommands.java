@@ -92,6 +92,25 @@ public final class ShopCommands {
                             ShopManager.sendSnapshotOpen(ctx.getSource().getPlayerOrException(), "admin");
                             return 1;
                         })
+                        // 跨存档商品配置：把上一次配置好的商品池（全局镜像）一键导入当前存档。
+                        // 换存档后「商品不见了」的补救命令，等价于设置页里的「导入上次配置」。
+                        .then(Commands.literal("syncimport")
+                                .executes(ctx -> {
+                                    if (!checkPlayerCommandUnlocked(ctx.getSource())) {
+                                        return 0;
+                                    }
+                                    var server = ctx.getSource().getServer();
+                                    if (!cn.autoforged.module_shop.shop.CatalogSync.importNow(server)) {
+                                        ctx.getSource().sendFailure(Component.translatable(
+                                                "msg.module_shop.catalog_sync_none"));
+                                        return 0;
+                                    }
+                                    ShopManager.data(server).setDirty();
+                                    ctx.getSource().sendSuccess(() -> Component.translatable(
+                                            "msg.module_shop.catalog_sync_imported")
+                                            .withStyle(ChatFormatting.GREEN), true);
+                                    return 1;
+                                }))
                         // 需求 12：刷新每日商店货物与收购商品种类（不填目标 = 全服在线+离线玩家，填目标支持单人与 @a 选择器）。
                         .then(Commands.literal("refresh")
                                 .executes(ctx -> {

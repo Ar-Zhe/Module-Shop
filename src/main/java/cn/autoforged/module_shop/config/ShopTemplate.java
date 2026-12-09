@@ -359,6 +359,8 @@ public final class ShopTemplate {
         public PriceSpec priceSpec;
         public String rarity = Rarity.COMMON.id();
         public int amount;
+        /** 商品稳定 ID（1.6 新增，旧模板缺省为空串）。 */
+        public String entryId = "";
 
         public PriceSpec effectivePriceSpec() {
             return priceSpec != null ? priceSpec : PriceSpec.star(Math.max(0L, price));
@@ -383,6 +385,7 @@ public final class ShopTemplate {
             out.price = spec.supportsStar() ? spec.starPrice : 0L;
             out.rarity = source.rarity == null ? Rarity.COMMON.id() : source.rarity.id();
             out.amount = source.amount;
+            out.entryId = source.entryId == null ? "" : source.entryId;
             return out;
         }
 
@@ -399,6 +402,7 @@ public final class ShopTemplate {
             }
             ConfiguredOffer offer = new ConfiguredOffer(stack, effectivePriceSpec(), Rarity.byId(rarity));
             offer.amount = amount;
+            offer.entryId = entryId == null ? "" : entryId;
             return offer;
         }
     }
@@ -415,6 +419,8 @@ public final class ShopTemplate {
         public int sort;
         public String rarity = Rarity.COMMON.id();
         public boolean permanentLimit;
+        /** 商品稳定 ID（1.6 新增，旧模板缺省为空串）。 */
+        public String entryId = "";
 
         public PriceSpec effectivePriceSpec() {
             return priceSpec != null ? priceSpec : PriceSpec.star(Math.max(0L, price));
@@ -442,6 +448,7 @@ public final class ShopTemplate {
             out.sort = source.sort;
             out.rarity = source.rarity == null ? Rarity.COMMON.id() : source.rarity.id();
             out.permanentLimit = source.permanentLimit;
+            out.entryId = source.entryId == null ? "" : source.entryId;
             return out;
         }
 
@@ -461,6 +468,7 @@ public final class ShopTemplate {
             m.stockMax = stockMax >= 0 ? stockMax : stock;
             m.sort = sort;
             m.permanentLimit = permanentLimit;
+            m.entryId = entryId == null ? "" : entryId;
             return m;
         }
     }
@@ -752,6 +760,9 @@ public final class ShopTemplate {
                 if (entry.permanentLimit) {
                     one.addProperty("permanent_limit", true);
                 }
+                if (entry.entryId != null && !entry.entryId.isEmpty()) {
+                    one.addProperty("entry_id", entry.entryId);
+                }
                 mallItemsJson.add(one);
             }
             mall.add("items", mallItemsJson);
@@ -937,6 +948,9 @@ public final class ShopTemplate {
             }
             one.addProperty("rarity", offer.rarity == null ? Rarity.COMMON.id() : offer.rarity);
             one.addProperty("amount", offer.amount);
+            if (offer.entryId != null && !offer.entryId.isEmpty()) {
+                one.addProperty("entry_id", offer.entryId);
+            }
             array.add(one);
         }
         return array;
@@ -1112,6 +1126,7 @@ public final class ShopTemplate {
                     entry.sort = optInt(one, "sort", 0);
                     entry.rarity = optString(one, "rarity", Rarity.COMMON.id());
                     entry.permanentLimit = optBool(one, "permanent_limit", optBool(one, "permanentLimit", false));
+                    entry.entryId = optString(one, "entry_id", "");
                     t.mallItems.add(entry);
                 }
             }
@@ -1278,6 +1293,7 @@ public final class ShopTemplate {
             offer.price = offer.priceSpec.supportsStar() ? offer.priceSpec.starPrice : 0L;
             offer.rarity = optString(one, "rarity", Rarity.COMMON.id());
             offer.amount = optInt(one, "amount", 0);
+            offer.entryId = optString(one, "entry_id", "");
             into.add(offer);
         }
     }

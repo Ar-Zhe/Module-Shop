@@ -567,7 +567,14 @@ public final class ClientShopData {
         List<DailyShopEntry> newDaily = new ArrayList<>();
         ListTag dailyTag = tag.getList("dailyShop", Tag.TAG_COMPOUND);
         for (int i = 0; i < dailyTag.size(); i++) {
-            newDaily.add(DailyShopEntry.load(dailyTag.getCompound(i), registries));
+            CompoundTag c = dailyTag.getCompound(i);
+            DailyShopEntry entry = DailyShopEntry.load(c, registries);
+            // 需求 10.4/10.6：锁定标记随快照下发，字段缺失按未锁定处理。
+            entry.accessLocked = c.getBoolean("accessLocked");
+            entry.lockReason = c.getString("lockReason");
+            // 需求 8.1：HIDDEN 已被服务端剥离，必须用原始下标寻址；旧服务端没有该键时退回列表位置。
+            entry.serverIndex = c.contains("serverIndex") ? c.getInt("serverIndex") : i;
+            newDaily.add(entry);
         }
         dailyShop = newDaily;
 
@@ -576,6 +583,9 @@ public final class ClientShopData {
             newFlipped.add(index);
         }
         dailyFlipped = newFlipped;
+        for (DailyShopEntry entry : dailyShop) {
+            entry.flipped = newFlipped.contains(entry.serverIndex);
+        }
 
         List<OnlinePlayer> newOnline = new ArrayList<>();
         ListTag onlineTag = tag.getList("onlinePlayers", Tag.TAG_COMPOUND);
@@ -595,7 +605,12 @@ public final class ClientShopData {
         List<DailyBuybackEntry> newBuyback = new ArrayList<>();
         ListTag buybackTag = tag.getList("dailyBuyback", Tag.TAG_COMPOUND);
         for (int i = 0; i < buybackTag.size(); i++) {
-            newBuyback.add(DailyBuybackEntry.load(buybackTag.getCompound(i), registries));
+            CompoundTag c = buybackTag.getCompound(i);
+            DailyBuybackEntry entry = DailyBuybackEntry.load(c, registries);
+            entry.accessLocked = c.getBoolean("accessLocked");
+            entry.lockReason = c.getString("lockReason");
+            entry.serverIndex = c.contains("serverIndex") ? c.getInt("serverIndex") : i;
+            newBuyback.add(entry);
         }
         dailyBuyback = newBuyback;
 
@@ -695,6 +710,10 @@ public final class ClientShopData {
                 CompoundTag c = mallTag.getCompound(i);
                 MallView view = new MallView();
                 view.shelf = newMall.size();
+                // 服务端下发的 index 是 mallPool 下标；HIDDEN 条目被剥离后货架位置会变，购买必须用这个值。
+                view.serverIndex = c.contains("index") ? c.getInt("index") : view.shelf;
+                view.accessLocked = c.getBoolean("accessLocked");
+                view.lockReason = c.getString("lockReason");
                 view.stack = ShopNbt.loadStack(c, registries);
                 view.priceSpec = PriceSpec.readFromParent(c, "priceSpec", "price");
                 view.price = view.priceSpec.supportsStar() ? view.priceSpec.starPrice : c.getLong("price");
@@ -1277,8 +1296,13 @@ public final class ClientShopData {
 
     /** 购物城货架上的一件商品。 */
     public static final class MallView {
-        /** 该商品在 mall 列表里的下标（= 服务端 mallPool 下标）：点击购买时用它，绝不靠对象身份查找。 */
+        /** 该商品在 mall 列表里的下标（本地货架位置，仅供界面/收藏使用）。 */
         public int shelf = -1;
+        /** 服务端 mallPool 下标：购买时用它，HIDDEN 条目被剥离后货架位置与服务端下标不再相等。 */
+        public int serverIndex = -1;
+        /** 仅客户端：访问策略锁定标记与原因（JSON 文本）。 */
+        public boolean accessLocked;
+        public String lockReason = "";
         public ItemStack stack = ItemStack.EMPTY;
         public long price;
         public PriceSpec priceSpec = PriceSpec.ZERO;

@@ -11,6 +11,8 @@ import cn.autoforged.module_shop.client.screen.BrandSettingsScreen;
 import cn.autoforged.module_shop.client.screen.IOStyle;
 import cn.autoforged.module_shop.client.screen.Nav;
 import cn.autoforged.module_shop.client.screen.PhysicalCurrencyConfigScreen;
+import cn.autoforged.module_shop.api.client.AddonPage;
+import cn.autoforged.module_shop.api.client.AdminExtensions;
 import cn.autoforged.module_shop.client.ui.AtomUi;
 import cn.autoforged.module_shop.client.ui.render.Draw;
 import cn.autoforged.module_shop.client.ui.render.Text;
@@ -44,6 +46,7 @@ import net.minecraft.world.item.ItemStack;
  * 所有按钮都走 ShopScreen 原有的动作分发（{@link ShopHost#action}），行为与旧界面完全一致。
  */
 public final class AdminPage implements ShopPage {
+    private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("module_shop/admin");
     private static final int PAGE_SIZE = 5;
     /** UI v2：条目表（整池滚动，替代 5 条一页）。 */
     private static final ListTable OFFERS = new ListTable();
@@ -80,7 +83,20 @@ public final class AdminPage implements ShopPage {
     /** 底部第一行的模块设置按钮（每帧按当前模块重新配置）。 */
     private final List<Button> actions = new ArrayList<>();
 
+    /** 附属模组注册的管理入口按钮（API 1.6；模块或可见入口变化时重建）。 */
+    private final List<Button> extButtons = new ArrayList<>();
+    private List<String> extIds = List.of();
+
     private boolean menuOpen;
+
+    /** 「选择模块」下拉里的附属内嵌页：当前适配器、对应模块键与创建失败原因。 */
+    private AddonPageAdapter embeddedAdapter;
+    private String embeddedMode;
+    private String embeddedError;
+    /** 每个附属模块的适配器只创建一次：切回来时复用，避免重复 init 与重复登记输入框。 */
+    private final java.util.Map<String, AddonPageAdapter> embeddedAdapters = new java.util.LinkedHashMap<>();
+    /** 正在 ShopPage.render 内：此时不能 init（registerInput 会改 Screen.children，渲染中改集合会抛 CME）。 */
+    private boolean renderingEmbedded;
 
     // 本帧几何
     private float menuX, menuY, menuW, menuH;
@@ -89,8 +105,196 @@ public final class AdminPage implements ShopPage {
     private List<AdminRow> filteredOffers = List.of();
     private List<DemandRow> filteredDemands = List.of();
 
-    private static Button small(Supplier<String> label) {
-        return new Button(Button.Kind.NORMAL, label, null).radius(2.0F).fontSize(Text.SMALL);
+    /**
+     * 同步附属入口按钮：只有在可见入口集合变化时才重建，避免每帧新建按钮丢掉按压动画。
+     * 按钮文字每帧从注册表取，跟随语言变化。
+     */
+    private void syncExtensionButtons(List<AdminExtensions.Action> ext) {
+        List<String> ids = new ArrayList<>(ext.size());
+        for (AdminExtensions.Action action : ext) {
+            ids.add(action.id());
+        }
+        if (ids.equals(extIds)) {
+            return;
+        }
+        extIds = List.copyOf(ids);
+        extButtons.clear();
+        for (String id : ids) {
+            extButtons.add(small(() -> extensionLabel(id)));
+        }
+    }
+
+    /** 入口按钮文字：注册表里找不到（例如附属已卸载）时退回 id，绝不抛异常。 */
+    private static String extensionLabel(String id) {
+        for (AdminExtensions.Action action : AdminExtensions.actions()) {
+            if (action.id().equals(id)) {
+                return action.labelText();
+            }
+        }
+        return id;
+    }
+
+    /** 「选择模块」下拉的完整列表：内置模块 + 附属注册的内嵌管理页（id 去重，内置优先）。 */
+    private static List<String> moduleIds(ShopHost host) {
+        List<String> builtin = host.adminModules();
+        List<String> ids = new ArrayList<>(builtin.size() + 4);
+        ids.addAll(builtin);
+        for (AdminExtensions.PageEntry entry : AdminExtensions.pages()) {
+            if (!ids.contains(entry.id())) {
+                ids.add(entry.id());
+            }
+        }
+        return ids;
+    }
+
+    /** 模块显示名：附属内嵌页用注册的名称，内置模块沿用商店自己的翻译。 */
+    private static String adminModuleName(ShopHost host, String id) {
+        String label = AdminExtensions.pageLabel(id);
+        return label == null ? host.moduleName(id).getString() : label;
+    }
+
+    /**
+     * 在 render 之外（ShopScreen.init、模块下拉点击）预建并 init 当前附属页。
+     * init 里的 host.registerInput 会调用 Screen.addWidget；在渲染循环里做会 ConcurrentModificationException。
+     */
+    public void prepareEmbedded(ShopHost host) {
+        String mode = host.adminMode();
+        if (AdminExtensions.findPage(mode) == null) {
+            return;
+        }
+        embeddedAdapter(host, mode);
+    }
+
+    /** 当前模块若是附属内嵌页，返回（必要时创建）适配器；否则返回 null。 */
+    private AddonPageAdapter embeddedAdapter(ShopHost host, String mode) {
+        if (mode.equals(embeddedMode)) {
+            return embeddedAdapter;
+        }
+        if (embeddedAdapter != null) {
+            embeddedAdapter.cancelInput();
+            embeddedAdapter.hideInputs();
+        }
+        embeddedAdapter = null;
+        embeddedMode = mode;
+        embeddedError = null;
+        AdminExtensions.PageEntry entry = AdminExtensions.findPage(mode);
+        if (entry == null) {
+            return null;
+        }
+        AddonPageAdapter cached = this.embeddedAdapters.get(mode);
+        if (cached != null) {
+            embeddedAdapter = cached;
+            return cached;
+        }
+        try {
+            AddonPage page = entry.create();
+            if (page == null) {
+                throw new IllegalStateException("页面工厂返回 null");
+            }
+            AddonPageAdapter adapter = new AddonPageAdapter("admin_page_" + mode, page, null);
+            // 先入缓存再 init：延迟 init 的那一帧重复 render 时拿到同一个适配器，不会重复建页。
+            this.embeddedAdapters.put(mode, adapter);
+            embeddedAdapter = adapter;
+            if (this.renderingEmbedded) {
+                net.minecraft.client.Minecraft.getInstance().execute(() -> {
+                    if (this.embeddedAdapters.get(mode) == adapter) {
+                        adapter.init(host);
+                    }
+                });
+            } else {
+                adapter.init(host);
+            }
+        } catch (Throwable error) {
+            embeddedError = error.getClass().getSimpleName();
+            LOGGER.error("[module_shop] 附属管理页 {} 创建失败（商店继续可用）", mode, error);
+        }
+        return embeddedAdapter;
+    }
+
+    /** 内嵌页占用的内容区：下拉行以下到状态栏以上。 */
+    private static PageFrame embeddedFrame(PageFrame f) {
+        float top = f.y() + 20.0F;
+        float height = Math.max(40.0F, f.barTop() - top - 2.0F);
+        return new PageFrame(f.host(), f.x() + 2.0F, top, f.w() - 4.0F, height, f.mouseX(), f.mouseY(), f.dtMs());
+    }
+
+    /** 画「选择模块」下拉按钮、三角与当前模块名，返回该行底部 y。 */
+    private float renderModulePicker(Canvas canvas, PageFrame f, ShopHost host, String mode) {
+        float cx = f.x();
+        float cy = f.y();
+        float ddW = Math.max(70.0F, Text.width(Component.translatable("gui.module_shop.admin_select_module")
+                .getString(), AtomUi.REGULAR, Text.SMALL) + 24.0F);
+        moduleBtn.kind(menuOpen ? Button.Kind.ACCENT : Button.Kind.NORMAL)
+                .onClick(() -> menuOpen = !menuOpen)
+                .bounds(cx + 4.0F, cy + 2.0F, ddW, 14.0F);
+        moduleBtn.render(canvas, f.mouseX(), f.mouseY(), f.dtMs());
+        float tx = cx + 4.0F + ddW - 9.0F;
+        float ty = cy + 8.0F;
+        int tri = menuOpen ? 0xFFFFFFFF : IOStyle.TEXT_2;
+        for (int r = 0; r < 3; r++) {
+            Draw.fill(canvas, tx - 2.5F + r * 0.83F, ty + r, 5.0F - r * 1.66F, 1.0F, 0.0F, tri);
+        }
+        float currentX = cx + 4.0F + ddW + 6.0F;
+        String currentLabel = Component.translatable("gui.module_shop.admin_current",
+                adminModuleName(host, mode)).getString();
+        Text.drawLine(canvas, currentLabel, AtomUi.REGULAR, Text.SMALL, IOStyle.ORANGE,
+                currentX, cy + 9.0F, Math.max(20.0F, cx + f.w() - 6.0F - currentX), Text.Align.LEFT);
+        return cy + 18.0F;
+    }
+
+    /** 附属内嵌页模式：只保留模块下拉与页面本身，不显示与该模块无关的全局按钮。 */
+    private void renderEmbeddedPage(Canvas canvas, PageFrame f, ShopHost host, String mode) {
+        renderModulePicker(canvas, f, host, mode);
+        AddonPageAdapter adapter;
+        this.renderingEmbedded = true;
+        try {
+            adapter = embeddedAdapter(host, mode);
+        } finally {
+            this.renderingEmbedded = false;
+        }
+        if (adapter == null) {
+            String text = embeddedError == null ? ""
+                    : Component.translatable("gui.module_shop.admin_page_failed", embeddedError).getString();
+            V2.text(canvas, text, V2.FS_S, IOStyle.RED, f.x() + 8.0F, f.y() + 42.0F, f.w() - 16.0F, Text.Align.LEFT);
+        } else if (!adapter.ready()) {
+            // 刚创建、下一 tick 才 init（或已失效）：明确告诉玩家，避免只剩一块空白。
+            String text = Component.translatable("gui.module_shop.admin_page_failed",
+                    AddonPageAdapter.failed("admin_page_" + mode) ? "init" : "loading").getString();
+            V2.text(canvas, text, V2.FS_S, IOStyle.RED, f.x() + 8.0F, f.y() + 42.0F, f.w() - 16.0F, Text.Align.LEFT);
+        } else {
+            adapter.render(canvas, embeddedFrame(f));
+        }
+        if (menuOpen) {
+            renderMenu(canvas, f, f.x() + 4.0F, f.y() + 18.0F, mode);
+        }
+    }
+
+    /** 交给附属的上下文：模块、上级界面、权限与密码锁状态全部现取。 */
+    private static AdminExtensions.AdminContext adminContext(ShopHost host) {
+        return new AdminExtensions.AdminContext() {
+            @Override
+            public AdminExtensions.AdminMode currentMode() {
+                return AdminExtensions.AdminMode.fromKey(host.adminMode());
+            }
+
+            @Override
+            public net.minecraft.client.gui.screens.Screen parentScreen() {
+                return host.screen();
+            }
+
+            @Override
+            public boolean hasAdminPermission() {
+                return ClientShopData.canAdmin;
+            }
+
+            @Override
+            public boolean isAdminUnlocked() {
+                return ClientShopData.canEditAdmin();
+            }
+        };
+    }
+
+    private static Button small(Supplier<String> label) {        return new Button(Button.Kind.NORMAL, label, null).radius(2.0F).fontSize(Text.SMALL);
     }
 
     @Override
@@ -111,6 +315,8 @@ public final class AdminPage implements ShopPage {
                 });
         search.setValue(searchText);
         host.registerInput(search.editBox());
+        // 在 ShopScreen.init 阶段预建当前附属页：不能等到 render 里再 init。
+        prepareEmbedded(host);
     }
 
     private SignInCalendar calendar(ShopHost host) {
@@ -127,6 +333,15 @@ public final class AdminPage implements ShopPage {
             offersMode = mode;
             OFFERS.scrollToTop();
             DEMAND_TABLE.scrollToTop();
+        }
+        if (AdminExtensions.findPage(mode) != null) {
+            renderEmbeddedPage(canvas, f, host, mode);
+            return;
+        }
+        if (embeddedAdapter != null) {
+            embeddedAdapter.cancelInput();
+            embeddedAdapter = null;
+            embeddedMode = null;
         }
         boolean mall = "mall".equals(mode);
         boolean ship = "shipping".equals(mode);
@@ -154,13 +369,16 @@ public final class AdminPage implements ShopPage {
             Draw.fill(canvas, tx - 2.5F + r * 0.83F, ty + r, 5.0F - r * 1.66F, 1.0F, 0.0F, tri);
         }
         float currentX = cx + 4.0F + ddW + 6.0F;
-        String currentLabel = Component.translatable("gui.module_shop.admin_current", host.moduleName(mode)).getString();
+        String currentLabel = Component.translatable("gui.module_shop.admin_current", adminModuleName(host, mode)).getString();
         float currentNeedW = Math.max(66.0F, Text.width(currentLabel, AtomUi.REGULAR, Text.SMALL) + 4.0F);
         boolean lockedOut = ClientShopData.adminLockEnabled && !ClientShopData.adminUnlocked;
         securityBtn.kind(lockedOut ? Button.Kind.DANGER
                 : (ClientShopData.adminLockEnabled ? Button.Kind.ACCENT : Button.Kind.NORMAL));
-        Button[] topButtons = {historyBtn, cfgBtn, securityBtn, brandBtn, physBtn, annBtn, grantBtn};
-        Runnable[] topActions = {
+        // 附属模组注册的管理入口（API 1.6，AdminExtensions）：接在全局按钮之后，只在对应模块显示。
+        List<AdminExtensions.Action> ext = AdminExtensions.visibleActions(mode, ClientShopData.canAdmin);
+        syncExtensionButtons(ext);
+        Button[] baseButtons = {historyBtn, cfgBtn, securityBtn, brandBtn, physBtn, annBtn, grantBtn};
+        Runnable[] baseActions = {
                 () -> ClientAdminAuth.guard(() -> host.action("admin_history_gui", null)),
                 () -> ClientAdminAuth.guard(() -> host.action("cfg_open", null)),
                 () -> ClientAdminAuth.guard(() -> net.minecraft.client.Minecraft.getInstance().execute(
@@ -173,6 +391,16 @@ public final class AdminPage implements ShopPage {
                         () -> Nav.open(new AnnouncementAdminScreen()))),
                 () -> ClientAdminAuth.guard(() -> host.action("admin_grant_open", null))
         };
+        Button[] topButtons = new Button[baseButtons.length + ext.size()];
+        Runnable[] topActions = new Runnable[topButtons.length];
+        System.arraycopy(baseButtons, 0, topButtons, 0, baseButtons.length);
+        System.arraycopy(baseActions, 0, topActions, 0, baseActions.length);
+        for (int i = 0; i < ext.size(); i++) {
+            AdminExtensions.Action extAction = ext.get(i);
+            topButtons[baseButtons.length + i] = extButtons.get(i);
+            topActions[baseButtons.length + i] = () -> ClientAdminAuth.guard(
+                    () -> extAction.click(adminContext(host)));
+        }
         float[] widths = new float[topButtons.length];
         float totalTopW = (topButtons.length - 1) * 4.0F;
         for (int i = 0; i < topButtons.length; i++) {
@@ -628,10 +856,10 @@ public final class AdminPage implements ShopPage {
     }
 
     private void renderMenu(Canvas canvas, PageFrame f, float x, float y, String mode) {
-        List<String> modules = f.host().adminModules();
+        List<String> modules = moduleIds(f.host());
         float w = moduleBtn.width();
         for (String id : modules) {
-            w = Math.max(w, Text.width(f.host().moduleName(id).getString(), AtomUi.REGULAR, Text.SMALL) + 30.0F);
+            w = Math.max(w, Text.width(adminModuleName(f.host(), id), AtomUi.REGULAR, Text.SMALL) + 30.0F);
         }
         menuX = x;
         menuY = y;
@@ -663,6 +891,7 @@ public final class AdminPage implements ShopPage {
 
     private List<Button> buttons() {
         List<Button> all = new ArrayList<>(actions);
+        all.addAll(extButtons);
         all.add(moduleBtn);
         all.add(grantBtn);
         all.add(annBtn);
@@ -683,7 +912,7 @@ public final class AdminPage implements ShopPage {
         if (menuOpen) {
             if (button == 0 && mx >= menuX && mx < menuX + menuW && my >= menuY + 2.0F && my < menuY + menuH - 2.0F) {
                 int row = (int) ((my - menuY - 2.0F) / MENU_ROW);
-                List<String> modules = host.adminModules();
+                List<String> modules = moduleIds(host);
                 if (row >= 0 && row < modules.size()) {
                     ClickSound.play();
                     CompoundTag pick = new CompoundTag();
@@ -697,6 +926,14 @@ public final class AdminPage implements ShopPage {
                 menuOpen = false;
                 return true;
             }
+        }
+        String pageMode = host.adminMode();
+        if (AdminExtensions.findPage(pageMode) != null) {
+            if (moduleBtn.isVisible() && moduleBtn.mouseClicked(mx, my, button)) {
+                return true;
+            }
+            AddonPageAdapter adapter = embeddedAdapter(host, pageMode);
+            return adapter != null && adapter.mouseClicked(embeddedFrame(f), mx, my, button);
         }
         if (search != null && search.isVisible() && search.mouseClicked(mx, my, button)) {
             return true;
@@ -767,6 +1004,12 @@ public final class AdminPage implements ShopPage {
 
     @Override
     public boolean mouseReleased(PageFrame f, double mx, double my, int button) {
+        String pageMode = f.host().adminMode();
+        if (AdminExtensions.findPage(pageMode) != null) {
+            AddonPageAdapter adapter = embeddedAdapter(f.host(), pageMode);
+            return (adapter != null && adapter.mouseReleased(embeddedFrame(f), mx, my, button))
+                    | moduleBtn.mouseReleased(mx, my, button);
+        }
         boolean handled = OFFERS.releaseBar() | DEMAND_TABLE.releaseBar();
         if (search != null) {
             handled |= search.mouseReleased(mx, my, button);
@@ -779,6 +1022,11 @@ public final class AdminPage implements ShopPage {
 
     @Override
     public boolean mouseDragged(PageFrame f, double mx, double my, int button, double dx, double dy) {
+        String pageMode = f.host().adminMode();
+        if (AdminExtensions.findPage(pageMode) != null) {
+            AddonPageAdapter adapter = embeddedAdapter(f.host(), pageMode);
+            return adapter != null && adapter.mouseDragged(embeddedFrame(f), mx, my, button, dx, dy);
+        }
         if (search != null && search.mouseDragged(mx, my, button, dx, dy)) {
             return true;
         }
@@ -790,8 +1038,13 @@ public final class AdminPage implements ShopPage {
 
     @Override
     public boolean mouseScrolled(PageFrame f, double mx, double my, double scrollY) {
-        if (menuOpen || "signin".equals(f.host().adminMode())) {
+        String pageMode = f.host().adminMode();
+        if (menuOpen || "signin".equals(pageMode)) {
             return true;
+        }
+        if (AdminExtensions.findPage(pageMode) != null) {
+            AddonPageAdapter adapter = embeddedAdapter(f.host(), pageMode);
+            return adapter == null || adapter.mouseScrolled(embeddedFrame(f), mx, my, scrollY);
         }
         boolean page = net.minecraft.client.gui.screens.Screen.hasShiftDown();
         if ("demand".equals(f.host().adminMode()) && !filteredDemands.isEmpty()) {
@@ -810,6 +1063,40 @@ public final class AdminPage implements ShopPage {
         if (search != null && search.isFocused()) {
             search.blur();
         }
+        AdminExtensions.PageEntry entry = AdminExtensions.findPage(offersMode);
+        if (entry != null && embeddedAdapter != null) {
+            embeddedAdapter.clickedOutside();
+        }
+    }
+
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (embeddedAdapter != null && AdminExtensions.findPage(embeddedMode) != null) {
+            return embeddedAdapter.keyPressed(keyCode, scanCode, modifiers);
+        }
+        return false;
+    }
+
+    @Override
+    public boolean keyReleased(int keyCode, int scanCode, int modifiers) {
+        if (embeddedAdapter != null && AdminExtensions.findPage(embeddedMode) != null) {
+            return embeddedAdapter.keyReleased(keyCode, scanCode, modifiers);
+        }
+        return false;
+    }
+
+    @Override
+    public boolean charTyped(char codePoint, int modifiers) {
+        if (embeddedAdapter != null && AdminExtensions.findPage(embeddedMode) != null) {
+            return embeddedAdapter.charTyped(codePoint, modifiers);
+        }
+        return false;
+    }
+
+    @Override
+    public boolean isInputFocused() {
+        return embeddedAdapter != null && AdminExtensions.findPage(embeddedMode) != null
+                && embeddedAdapter.isInputFocused();
     }
 
     @Override
@@ -822,6 +1109,9 @@ public final class AdminPage implements ShopPage {
         DEMAND_TABLE.releaseBar();
         for (Button b : buttons()) {
             b.cancelPress();
+        }
+        if (embeddedAdapter != null) {
+            embeddedAdapter.cancelInput();
         }
     }
 }

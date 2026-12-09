@@ -5,6 +5,7 @@ import cn.autoforged.module_shop.client.ClientAdminAuth;
 import cn.autoforged.module_shop.client.ClientHomeCurrencyState;
 import cn.autoforged.module_shop.client.ClientNotifications;
 import cn.autoforged.module_shop.client.ClientShopData;
+import cn.autoforged.module_shop.client.DailyAddressing;
 import cn.autoforged.module_shop.client.MallFavorites;
 import cn.autoforged.module_shop.client.UITheme;
 import cn.autoforged.module_shop.client.media.ClientMediaCache;
@@ -602,6 +603,11 @@ public class ShopScreen extends Screen implements JeiHoverSource, ShopHost {
         this.adminPage = ClientShopData.lastAdminPage;
         this.mailPage = ClientShopData.lastMailPage;
         this.adminMode = ClientShopData.lastAdminMode;
+        // 附属内嵌管理页是 Skija 页面：AtomLib 不可用（旧版绘制）时回到每日商店模块，避免旧界面误当成商店条目编辑。
+        if (cn.autoforged.module_shop.api.client.AdminExtensions.findPage(this.adminMode) != null
+                && !cn.autoforged.module_shop.client.ui.AtomUi.available()) {
+            this.adminMode = "shop";
+        }
         // 管理页只能由 /shop admin 指令打开，不作为可见页签，但打开后不能被重置掉。
         // 当前页签已被移除（例如把「每日商店」删掉）时，退回到左侧第一个可见模块，避免停在一个不存在的页面上。
         if (!"admin".equals(currentTab)
@@ -710,6 +716,10 @@ public class ShopScreen extends Screen implements JeiHoverSource, ShopHost {
 
     /** 模块的**原始**名字（lang 里的默认翻译名，改名后仍然用它做括号里的说明）。 */
     private static Component tabOriginal(String id) {
+        String adminPage = cn.autoforged.module_shop.api.client.AdminExtensions.pageLabel(id);
+        if (adminPage != null) {
+            return Component.literal(adminPage);
+        }
         cn.autoforged.module_shop.api.client.ShopModules.Entry extension = extensionOf(id);
         if (extension != null) {
             Component name = extension.name().get();
@@ -2873,7 +2883,7 @@ public class ShopScreen extends Screen implements JeiHoverSource, ShopHost {
             int x = startX + col * (cardW + gapX);
             int cardY = startY + row * (cardH + gapY);
             // 翻开状态来自服务端并持久化（需求 11），本地 flipStart / flipFrom 只负责翻牌动画。
-            boolean flipped = ClientShopData.dailyFlipped.contains(i);
+            boolean flipped = entry.flipped;
             Flip flip = flipState(i, flipped, partialTick);
             boolean front = flip.front();
             // 以卡牌**自身左右中点**为轴横向翻转（标准翻牌观感）。
@@ -2923,10 +2933,18 @@ public class ShopScreen extends Screen implements JeiHoverSource, ShopHost {
             }
             drawFlipSheen(g, x, cardY, cardW, cardH, flip.progress());
             g.pose().popPose();
-            CompoundTag extra = new CompoundTag();
-            extra.putInt("index", i);
-            addRegion(x, cardY, cardW, cardH, flipped ? "buy_shop" : "flip_shop", null, extra);
-            if (flipped && mx >= x && mx < x + cardW && my >= cardY && my < cardY + cardH) {
+            if (entry.accessLocked) {
+                // 需求 10.4：锁定的卡牌只展示内容，不注册翻牌/购买命中区，鼠标悬停显示原因。
+                drawAccessLock(g, x + cardW - 30, cardY + 4, IOStyle.RED);
+                if (hoverCard) {
+                    renderAccessReason(g, entry.lockReason, mx, my);
+                }
+            } else {
+                CompoundTag extra = new CompoundTag();
+                DailyAddressing.shop(extra, entry, i);
+                addRegion(x, cardY, cardW, cardH, flipped ? "buy_shop" : "flip_shop", null, extra);
+            }
+            if (!entry.accessLocked && flipped && mx >= x && mx < x + cardW && my >= cardY && my < cardY + cardH) {
                 this.jeiHover = entry.stack;
                 this.pendingItemTip = entry.stack;
             }
@@ -3010,7 +3028,7 @@ public class ShopScreen extends Screen implements JeiHoverSource, ShopHost {
     private void drawDailyBar(GuiGraphics g, int cx, int y, int cw, int rowH, int index,
             cn.autoforged.module_shop.data.DailyShopEntry entry, int mx, int my,
             float partialTick) {
-        boolean flipped = ClientShopData.dailyFlipped.contains(index);
+        boolean flipped = entry.flipped;
         Flip flip = flipState(index, flipped, partialTick);
         boolean front = flip.front();
         // 第八轮修正：长条翻牌改成**以长条左右中点为轴**横向翻转（原来是以下边缘为轴做纵向压缩，
@@ -3035,8 +3053,13 @@ public class ShopScreen extends Screen implements JeiHoverSource, ShopHost {
             Component name = IOStyle.ellipsize(this.font, plainNameComponent(entry.stack), priceX - (cx + 40) - 6);
             IOStyle.text(g, this.font, name, cx + 40, y + 6, IOStyle.TEXT);
             IOStyle.text(g, this.font, Component.translatable(entry.rarity.translationKey()), cx + 40, y + 17, rarity);
-            IOStyle.text(g, this.font, Component.literal(PriceDisplay.formatPlain(entry.resolvePriceSpec())),
-                    priceX, y + 6, IOStyle.ORANGE);
+            if (entry.accessLocked) {
+                IOStyle.text(g, this.font, Component.translatable("gui.module_shop.v2.locked"),
+                        priceX, y + 6, IOStyle.RED);
+            } else {
+                IOStyle.text(g, this.font, Component.literal(PriceDisplay.formatPlain(entry.resolvePriceSpec())),
+                        priceX, y + 6, IOStyle.ORANGE);
+            }
             int remaining = entry.remaining();
             IOStyle.text(g, this.font, Component.translatable("gui.module_shop.remaining", remaining),
                     priceX, y + 17, remaining > 0 ? IOStyle.TEXT_2 : IOStyle.RED);
@@ -3054,10 +3077,16 @@ public class ShopScreen extends Screen implements JeiHoverSource, ShopHost {
         }
         drawFlipSheen(g, cx + 2, y, cw - 4, rowH, flip.progress());
         g.pose().popPose();
-        CompoundTag extra = new CompoundTag();
-        extra.putInt("index", index);
-        addRegion(cx + 2, y, cw - 4, rowH, flipped ? "buy_shop" : "flip_shop", null, extra);
-        if (flipped && hover) {
+        if (entry.accessLocked) {
+            if (hover) {
+                renderAccessReason(g, entry.lockReason, mx, my);
+            }
+        } else {
+            CompoundTag extra = new CompoundTag();
+            DailyAddressing.shop(extra, entry, index);
+            addRegion(cx + 2, y, cw - 4, rowH, flipped ? "buy_shop" : "flip_shop", null, extra);
+        }
+        if (!entry.accessLocked && flipped && hover) {
             this.jeiHover = entry.stack;
             this.pendingItemTip = entry.stack;
         }
@@ -3071,6 +3100,20 @@ public class ShopScreen extends Screen implements JeiHoverSource, ShopHost {
         addRegion(refreshX, refreshY, REFRESH_W, REFRESH_H, "refresh_daily_shop", null, null);
         drawButton(g, refreshX, refreshY, REFRESH_W, REFRESH_H,
                 Component.translatable("gui.module_shop.refresh_daily"), canRefresh);
+    }
+
+    // =========================================================== 访问锁定（旧界面）
+
+    /** 旧界面：锁定标记（不新增控件，直接画一行小字）。 */
+    private void drawAccessLock(GuiGraphics g, int x, int y, int color) {
+        g.drawString(this.font, Component.translatable("gui.module_shop.v2.locked"), x, y, color, false);
+    }
+
+    /** 旧界面：悬停时把策略锁定原因显示成原版提示框。 */
+    private void renderAccessReason(GuiGraphics g, String json, int mx, int my) {
+        var level = net.minecraft.client.Minecraft.getInstance().level;
+        g.renderTooltip(this.font, cn.autoforged.module_shop.shop.AccessFilters.parseLockReason(json,
+                level == null ? null : level.registryAccess()), mx, my);
     }
 
     // =========================================================== 每日收购
@@ -3118,18 +3161,30 @@ public class ShopScreen extends Screen implements JeiHoverSource, ShopHost {
             Component itemName = IOStyle.ellipsize(this.font, plainNameComponent(entry.stack),
                     Math.max(24, priceLeft - 6 - (cx + 36)));
             g.drawString(this.font, itemName, cx + 36, textY, IOStyle.TEXT, false);
-            drawLabelRight(g, cx + cw - 12, blockTop, Component.literal(price), IOStyle.ORANGE, numScale);
+            if (entry.accessLocked) {
+                drawLabelRight(g, cx + cw - 12, blockTop,
+                        Component.translatable("gui.module_shop.v2.locked"), IOStyle.RED, numScale);
+            } else {
+                drawLabelRight(g, cx + cw - 12, blockTop, Component.literal(price), IOStyle.ORANGE, numScale);
+            }
             // 需求 9：剩余可收购数量来自该物品自己的上限。
             int remaining = entry.remaining();
             String remainText = Component.translatable("gui.module_shop.buyback_remaining", remaining).getString();
             drawLabelRight(g, cx + cw - 12, blockTop + lineH, Component.literal(remainText),
                     remaining > 0 ? IOStyle.TEXT_2 : IOStyle.RED, numScale);
-            CompoundTag extra = new CompoundTag();
-            extra.putInt("index", i);
-            // 需求 9：点击不立即出售，而是弹出数量输入，让玩家自己调节卖出的数量。
-            addRegion(cx + 4, y, cw - 8, rowH - 4, "sell_buyback_gui", null, extra);
+            if (entry.accessLocked) {
+                // 需求 10.4：锁定条目不能收购，不注册命中区，悬停改为显示原因。
+                if (IOStyle.inside(cx + 4, y, cw - 8, rowH - 4, mx, my)) {
+                    renderAccessReason(g, entry.lockReason, mx, my);
+                }
+            } else {
+                CompoundTag extra = new CompoundTag();
+                DailyAddressing.buyback(extra, entry, i);
+                // 需求 9：点击不立即出售，而是弹出数量输入，让玩家自己调节卖出的数量。
+                addRegion(cx + 4, y, cw - 8, rowH - 4, "sell_buyback_gui", null, extra);
+            }
             // 整行悬停都显示原版物品悬浮框（不再只有图标那一小块），JEI 的 R / U 也跟着生效。
-            if (IOStyle.inside(cx + 4, y, cw - 8, rowH - 4, mx, my)) {
+            if (!entry.accessLocked && IOStyle.inside(cx + 4, y, cw - 8, rowH - 4, mx, my)) {
                 this.jeiHover = entry.stack;
                 this.pendingItemTip = entry.stack;
             }
@@ -4659,8 +4714,28 @@ public class ShopScreen extends Screen implements JeiHoverSource, ShopHost {
                 Component.translatable("gui.module_shop.admin_grant_open"),
                 IOStyle.inside(topBtnX1, cy + 2, topBtnW, 14, mx, my));
         // 「当前编辑：X」写在两者之间（标题行里也有一份，这里只在放得下时显示）
+        // 附属模组注册的管理入口（API 1.6，AdminExtensions）：紧接全局按钮左侧排开，放不下就少画几个。
+        java.util.List<cn.autoforged.module_shop.api.client.AdminExtensions.Action> extActions =
+                cn.autoforged.module_shop.api.client.AdminExtensions.visibleActions(adminMode, ClientShopData.canAdmin);
+        int extRight = topBtnX1 - 4;
+        for (int i = extActions.size() - 1; i >= 0; i--) {
+            var extAction = extActions.get(i);
+            String extLabel = extAction.labelText();
+            int extW = Math.max(40, (int) (this.font.width(extLabel) * 0.8F) + 12);
+            extRight -= extW;
+            if (extRight < cx + 4) {
+                break;
+            }
+            drawSmallLabelButton(g, extRight, cy + 2, extW, 14, Component.literal(extLabel),
+                    IOStyle.inside(extRight, cy + 2, extW, 14, mx, my));
+            CompoundTag extExtra = new CompoundTag();
+            extExtra.putString("id", extAction.id());
+            addRegion(extRight, cy + 2, extW, 14, "admin_ext", null, extExtra);
+            extRight -= 4;
+        }
+        int extLeft = Math.min(extRight + 4, topBtnX1);
         int currentX = cx + 4 + ddW + 8;
-        int currentRight = topBtnX1 - 6;
+        int currentRight = extLeft - 6;
         if (currentRight - currentX > 40) {
             drawSmallLabel07(g, currentX, cy + 6, IOStyle.ellipsize(this.font,
                             Component.translatable("gui.module_shop.admin_current",
@@ -5589,11 +5664,13 @@ public class ShopScreen extends Screen implements JeiHoverSource, ShopHost {
                 view.soldOut() ? IOStyle.TEXT_3 : IOStyle.TEXT);
         mallCenter(g, x + w / 2, y + 33, Component.literal(PriceDisplay.formatCompact(view.resolvePriceSpec())),
                 IOStyle.ORANGE);
-        mallCenter(g, x + w / 2, y + 43, mallStockText(view),
-                view.soldOut() ? IOStyle.RED : (view.unlimited() ? IOStyle.TEXT_2 : IOStyle.GREEN));
+        mallCenter(g, x + w / 2, y + 43,
+                view.accessLocked ? Component.translatable("gui.module_shop.v2.locked") : mallStockText(view),
+                view.accessLocked ? IOStyle.RED : (view.soldOut() ? IOStyle.RED
+                        : (view.unlimited() ? IOStyle.TEXT_2 : IOStyle.GREEN)));
         // 收藏星标：先注册它的命中区，保证点在星上时优先于「购买」。
-        // 两种动作都用**货架下标**（= 服务端 mallPool 的下标），不依赖当前过滤结果。
-        int shelfIndex = view.shelf;
+        // 两种动作都用**服务端 mallPool 下标**：HIDDEN 条目不下发后，本地货架位置可能与其不同。
+        int shelfIndex = view.serverIndex >= 0 ? view.serverIndex : view.shelf;
         boolean fav = MallFavorites.contains(mallItemId(view));
         int starX = x + w - 11;
         int starY = y + 2;
@@ -5601,6 +5678,13 @@ public class ShopScreen extends Screen implements JeiHoverSource, ShopHost {
         starExtra.putInt("index", shelfIndex);
         addRegion(starX, starY, 10, 10, "mall_star", null, starExtra);
         g.drawString(this.font, fav ? "★" : "☆", starX, starY, fav ? IOStyle.ORANGE : IOStyle.TEXT_3, false);
+        if (view.accessLocked) {
+            // 需求 10.4：锁定货架不注册购买命中区，悬停显示原因。
+            if (hover) {
+                renderAccessReason(g, view.lockReason, mx, my);
+            }
+            return;
+        }
         CompoundTag buyExtra = new CompoundTag();
         buyExtra.putInt("index", shelfIndex);
         addRegion(x, y, w, h, "mall_buy", "mall_buy_many", buyExtra);
@@ -6366,7 +6450,7 @@ public class ShopScreen extends Screen implements JeiHoverSource, ShopHost {
                     return;
                 }
                 ClientShopData.MallView view = ClientShopData.mall.get(shelfIndex);
-                if (view.soldOut()) {
+                if (view.accessLocked || view.soldOut()) {
                     return;
                 }
                 PriceSpec spec = view.resolvePriceSpec();
@@ -6374,7 +6458,8 @@ public class ShopScreen extends Screen implements JeiHoverSource, ShopHost {
                         ? extra.getString("pay_channel")
                         : PriceDisplay.resolveBuyChannel(spec, 1);
                 CompoundTag req = new CompoundTag();
-                req.putInt("index", shelfIndex);
+                // 服务端下标可能不等于货架下标（HIDDEN 条目不下发）。
+                req.putInt("index", view.serverIndex >= 0 ? view.serverIndex : shelfIndex);
                 req.putString("default_quantity", "1");
                 req.putLong("unit_price", view.price);
                 req.putLong("balance", ClientShopData.balance);
@@ -6432,14 +6517,22 @@ public class ShopScreen extends Screen implements JeiHoverSource, ShopHost {
                     adminMode = picked;
                     adminPage = 0;
                     // 与旧的两个页签按钮完全一致：通知服务端后续放入的物品归属哪个列表。
-                    sendAdminType();
+                    // 附属注册的整页模块（如「标签」）不是商品池，服务端编辑类型里没有对应项，
+                    // 发过去只会被回落成每日商店；这类页面自己管数据，跳过即可。
+                    if (cn.autoforged.module_shop.api.client.AdminExtensions.findPage(picked) == null) {
+                        sendAdminType();
+                    }
+                    // 点击发生在 render 之外，这里可以安全地 init 附属页（注册输入框会改 Screen.children）。
+                    if (pages.get("admin") instanceof cn.autoforged.module_shop.client.screen.shop.AdminPage adminPage) {
+                        adminPage.prepareEmbedded(this);
+                    }
                 }
             }
             case "flip_shop" -> {
                 if (extra != null) {
                     int idx = extra.getInt("index");
                     // 记下「旧面」（此刻还没翻开 = 背面）与起始 tick：动画前半段画背面、后半段画正面。
-                    this.flipFrom.put(idx, ClientShopData.dailyFlipped.contains(idx));
+                    this.flipFrom.put(idx, idx >= 0 && idx < ClientShopData.dailyShop.size() && ClientShopData.dailyShop.get(idx).flipped);
                     this.flipStart.put(idx, tickCounter);
                 }
                 // 需求 11：通知服务端持久化翻开状态并播放对应稀有度音效。
@@ -6459,12 +6552,15 @@ public class ShopScreen extends Screen implements JeiHoverSource, ShopHost {
                 int idx = extra == null ? -1 : extra.getInt("index");
                 if (idx >= 0 && idx < ClientShopData.dailyShop.size()) {
                     var entry = ClientShopData.dailyShop.get(idx);
+                    if (entry.accessLocked) {
+                        return;
+                    }
                     PriceSpec spec = entry.resolvePriceSpec();
                     String ch = (extra != null && extra.contains("pay_channel"))
                             ? extra.getString("pay_channel")
                             : PriceDisplay.resolveBuyChannel(spec, 1);
                     CompoundTag req = new CompoundTag();
-                    req.putInt("index", idx);
+                    DailyAddressing.shop(req, entry, idx);
                     req.putString("default_quantity", "1");
                     req.putLong("unit_price", entry.price);
                     req.putLong("balance", ClientShopData.balance);
@@ -6482,11 +6578,15 @@ public class ShopScreen extends Screen implements JeiHoverSource, ShopHost {
                 int idx = req.getInt("index");
                 if (idx >= 0 && idx < ClientShopData.dailyBuyback.size()) {
                     var entry = ClientShopData.dailyBuyback.get(idx);
+                    if (entry.accessLocked) {
+                        return;
+                    }
                     PriceSpec spec = entry.resolvePriceSpec();
                     String ch = req.contains("pay_channel") ? req.getString("pay_channel")
                             : PriceDisplay.resolveBuyChannel(spec, 1);
                     req.put("priceSpec", spec.toTag());
                     req.putString("pay_channel", ch);
+                    DailyAddressing.buyback(req, entry, idx);
                     req.putString("info", ClientHomeCurrencyState.tr("gui.module_shop.buyback_sell_info",
                             "单价 %s · 今日剩余上限 %s 件",
                             PriceDisplay.formatPlain(spec), entry.remaining()));
@@ -6543,6 +6643,39 @@ public class ShopScreen extends Screen implements JeiHoverSource, ShopHost {
             case "admin_grant_open" -> send("admin_grant_open", null);
             // 交易记录：复用输入弹窗收集玩家名，服务端把流水回传到聊天栏。
             case "admin_history_gui" -> openInput("admin_history", "gui.module_shop.input.history", null, "target");
+            // 附属模组注册的管理入口（API 1.6）：客户端先过权限与密码锁，服务端仍会再校验一次。
+            case "admin_ext" -> {
+                String extId = extra == null ? "" : extra.getString("id");
+                for (cn.autoforged.module_shop.api.client.AdminExtensions.Action extAction
+                        : cn.autoforged.module_shop.api.client.AdminExtensions.actions()) {
+                    if (!extAction.id().equals(extId)) {
+                        continue;
+                    }
+                    ClientAdminAuth.guard(() -> extAction.click(
+                            new cn.autoforged.module_shop.api.client.AdminExtensions.AdminContext() {
+                                @Override
+                                public cn.autoforged.module_shop.api.client.AdminExtensions.AdminMode currentMode() {
+                                    return cn.autoforged.module_shop.api.client.AdminExtensions.AdminMode.fromKey(adminMode);
+                                }
+
+                                @Override
+                                public net.minecraft.client.gui.screens.Screen parentScreen() {
+                                    return ShopScreen.this;
+                                }
+
+                                @Override
+                                public boolean hasAdminPermission() {
+                                    return ClientShopData.canAdmin;
+                                }
+
+                                @Override
+                                public boolean isAdminUnlocked() {
+                                    return ClientShopData.canEditAdmin();
+                                }
+                            }));
+                    break;
+                }
+            }
             // 需求 10-5：左下角齿轮打开提醒音效设置。
             case "toggle_theme" -> this.skinMenuOpen = !this.skinMenuOpen;
             case "notif_settings" -> {

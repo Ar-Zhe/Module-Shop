@@ -3,6 +3,7 @@ package cn.autoforged.module_shop.client.screen.shop;
 import cn.autoforged.module_shop.client.ClickSound;
 import cn.autoforged.module_shop.client.ClientHomeCurrencyState;
 import cn.autoforged.module_shop.client.ClientShopData;
+import cn.autoforged.module_shop.client.DailyAddressing;
 import cn.autoforged.module_shop.client.UIViewMode;
 import cn.autoforged.module_shop.client.screen.IOStyle;
 import cn.autoforged.module_shop.client.screen.Nav;
@@ -95,6 +96,10 @@ public final class BuybackPage implements ShopPage {
 
     /** 这一条现在能卖多少（背包数量与今日剩余额度取小）。 */
     private static int sellable(DailyBuybackEntry e) {
+        if (e.accessLocked) {
+            // 被策略锁定的条目不能收购：全部卖出、收益预估与 Shift 快卖都按 0 处理。
+            return 0;
+        }
         return Math.max(0, Math.min(countInBag(e.stack), e.remaining()));
     }
 
@@ -297,6 +302,13 @@ public final class BuybackPage implements ShopPage {
                 V2.text(cv, "—", V2.FS, IOStyle.TEXT_3, cols[5][0], cy, cols[5][1], Text.Align.RIGHT);
             }
             float right = cols[6][0] + cols[6][1];
+            if (e.accessLocked) {
+                V2.tag(cv, PageKit.lockedLabel(), IOStyle.RED, nx + Math.min(nw, nameMaxW) + 5, cy);
+                TABLE.button(cv, row, "locked", PageKit.lockedLabel(), V2.Btn.DISABLED, right, ry, hover);
+                PageKit.lockTooltip(f.host(), f.mouseY() >= ry && f.mouseY() < ry + V2.ROW
+                        && f.mouseX() >= cols[1][0] && f.mouseX() < right, e.lockReason);
+                return;
+            }
             if (full) {
                 TABLE.button(cv, row, "none", tr("gui.module_shop.v2.buyback.full"), V2.Btn.DISABLED, right, ry, hover);
             } else {
@@ -320,6 +332,16 @@ public final class BuybackPage implements ShopPage {
             boolean full = e.remaining() <= 0;
             int rc = IOStyle.rarity(e.rarity);
             CardGrid.cardBg(cv, cx, cy, cw, ch, hover, rc, have > 0 && !full, full);
+            if (e.accessLocked) {
+                V2.text(cv, PageKit.lockedLabel(), V2.FS_XS, IOStyle.RED, cx + 4, cy + 7.0F, cw - 8,
+                        Text.Align.RIGHT);
+                V2.text(cv, cn.autoforged.module_shop.client.ui.ItemNames.display(e.stack), V2.FS_S,
+                        IOStyle.TEXT_3, cx + 3, cy + 34.5F, cw - 6, Text.Align.CENTER);
+                V2.bold(cv, PageKit.lockedLabel(), V2.FS, IOStyle.RED, cx + 3, cy + 45.0F, cw - 6,
+                        Text.Align.CENTER);
+                PageKit.lockTooltip(f.host(), hover > 0.4F, e.lockReason);
+                return;
+            }
 
             if (sell > 0) {
                 V2.bold(cv, "×" + V2.money(sell), V2.FS_XS, IOStyle.GREEN, cx + 4, cy + 7.0F, cw * 0.48F, Text.Align.LEFT);
@@ -398,7 +420,7 @@ public final class BuybackPage implements ShopPage {
             }
             int index = shown.get(hit.index());
             DailyBuybackEntry e = ClientShopData.dailyBuyback.get(index);
-            if (e.remaining() <= 0) {
+            if (e.accessLocked || e.remaining() <= 0) {
                 return true;
             }
             if (button == 0 && Net.shift()) {
@@ -412,7 +434,7 @@ public final class BuybackPage implements ShopPage {
             if (button == 0 && ("sell".equals(hit.button()) || hit.button() == null)) {
                 ClickSound.play();
                 CompoundTag tag = new CompoundTag();
-                tag.putInt("index", index);
+                DailyAddressing.buyback(tag, ClientShopData.dailyBuyback.get(index), index);
                 f.host().action("sell_buyback_gui", tag);
                 return true;
             }
@@ -424,7 +446,7 @@ public final class BuybackPage implements ShopPage {
         }
         int index = shown.get(hit.row());
         DailyBuybackEntry e = ClientShopData.dailyBuyback.get(index);
-        if (e.remaining() <= 0) {
+        if (e.accessLocked || e.remaining() <= 0) {
             return true;
         }
         if (button == 0 && Net.shift()) {
@@ -439,7 +461,7 @@ public final class BuybackPage implements ShopPage {
         if (button == 0 && "sell".equals(hit.button())) {
             ClickSound.play();
             CompoundTag tag = new CompoundTag();
-            tag.putInt("index", index);
+            DailyAddressing.buyback(tag, e, index);
             f.host().action("sell_buyback_gui", tag);
             return true;
         }
@@ -462,7 +484,7 @@ public final class BuybackPage implements ShopPage {
 
     private static void sendSell(PageFrame f, int index, int quantity) {
         CompoundTag tag = new CompoundTag();
-        tag.putInt("index", index);
+        DailyAddressing.buyback(tag, index >= 0 && index < ClientShopData.dailyBuyback.size() ? ClientShopData.dailyBuyback.get(index) : null, index);
         tag.putString("quantity", String.valueOf(quantity));
         if (index >= 0 && index < ClientShopData.dailyBuyback.size()) {
             tag.putString("pay_channel", resolveSellChannel(ClientShopData.dailyBuyback.get(index).resolvePriceSpec()));
@@ -518,7 +540,7 @@ public final class BuybackPage implements ShopPage {
             if (ok) {
                 for (int[] p : plan) {
                     CompoundTag tag = new CompoundTag();
-                    tag.putInt("index", p[0]);
+                    DailyAddressing.buyback(tag, p[0] >= 0 && p[0] < ClientShopData.dailyBuyback.size() ? ClientShopData.dailyBuyback.get(p[0]) : null, p[0]);
                     tag.putString("quantity", String.valueOf(p[1]));
                     if (p[0] >= 0 && p[0] < ClientShopData.dailyBuyback.size()) {
                         tag.putString("pay_channel",
