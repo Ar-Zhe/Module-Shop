@@ -1,13 +1,16 @@
 # 变更记录
 
-遵循 [语义化版本](https://semver.org/lang/zh-CN/)。模组版本与 API 版本独立维护（当前模组 `1.8.4`，公共 API `1.5.0`）。
+遵循 [语义化版本](https://semver.org/lang/zh-CN/)。模组版本与 API 版本独立维护（当前模组 `1.8.5`，公共 API `1.5.0`）。
 
-## [未发布]
+## [1.8.5]
 
-以下修复与 1.21.1 主线同日同步，**未变更版本号**（仍是 `1.8.4`）。
+构建产物：`Module-Shop-1.8.5-for-Forge-1.20.1.jar` 与 `module_shop-1.8.5-forge-1.20.1-api.jar`；PATCH 修复（同步 1.21.1 `1.8.5`），向后兼容旧存档 / 配置 / 附属模组，保留历史全部版本 jar。
+
+> 版本号与 1.21.1 主线对齐为 `1.8.5`；1.20.1 的公共 API 仍为 `1.5.0`，未随 1.21.1 的 1.6 / 1.7 API 升级。
 
 ### 修复
 
+- **修复「连点 / 弱网重发导致成交两次、扣两次钱」**：`ServerboundShopActionPayload.send` 统一给每次请求注入非零随机 `nonce`（写法同拍卖/摊位），`ShopManager.handleActionInner` 对 `buy_shop` / `buy_mall` / `sell_buyback` 复用 `RequestGuard` 去重。兼容边界：旧客户端不带 `nonce`（= 0）按旧行为放行，只保证服务端终审，因此需要**客户端与服务端一起升级**才完全生效。
 - **修复「钱莫名其妙少了 / 顶栏与账单两个余额不一样」**：新增 `ShopManager.refreshOnline(server, uuid)`，在所有会改动钱包的路径后立即给在线玩家静默重推一次快照。原先只有商店/拍卖/摊位的成交路径会推快照，以下几条路径改完钱却不推，客户端顶栏余额会一直停在旧值，直到下次有人触发快照才「突然」变化：
   - 公共 API `ModuleShopApi.economy().add()` / `take()`（含 HTTP `/players/{uuid}/add`、`/take` 与 KubeJS 调用）；
   - 管理员发钱 `/shop admin money` 全量/指定目标，以及发放界面的金额部分（`GrantManager`）；
