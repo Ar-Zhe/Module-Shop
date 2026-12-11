@@ -2125,6 +2125,13 @@ public final class ShopManager {
 
     private static void handleActionInner(ServerPlayer player, CompoundTag tag) {
         String action = tag.getString("action");
+        // 需求 13：购买/收购按请求号去重，网络重发或连点不会重复扣款；nonce = 0 的旧客户端照旧放行。
+        // 兼容边界（需如实披露）：旧客户端不携带 nonce，无法区分「重发包」与「用户连点两次」，
+        // 因此 nonce = 0 的路径只保证服务端终审（库存、余额），不保证天然只成交一次。
+        if (("buy_shop".equals(action) || "buy_mall".equals(action) || "sell_buyback".equals(action))
+                && RequestGuard.duplicate(player, tag)) {
+            return;
+        }
         if ("admin_auth_unlock".equals(action)) {
             adminAuthUnlock(player, tag);
             return;

@@ -25,6 +25,13 @@ public record ServerboundShopActionPayload(int syncId, int index, int total, byt
         if (tag == null) {
             return;
         }
+        // 需求 13：给每次请求附带一个非零随机 nonce，服务端据此丢弃「网络重发 / 连点」造成的重复提交。
+        // 服务端 RequestGuard 对 nonce = 0（旧客户端、公共 API、旧输入框流程）按旧行为放行。
+        long nonce;
+        do {
+            nonce = java.util.concurrent.ThreadLocalRandom.current().nextLong();
+        } while (nonce == 0L);
+        tag.putLong("nonce", nonce);
         byte[] raw = NbtTransport.compress(tag);
         int total = NbtTransport.chunkCount(raw.length);
         int id = NEXT_ID.incrementAndGet() & 0x7FFFFFFF;
