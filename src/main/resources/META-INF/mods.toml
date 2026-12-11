@@ -37,7 +37,7 @@ Everything is server-authoritative; the GUI is available in English and Simplifi
     ordering="NONE"
     side="BOTH"
 
-# AtomLib：客户端 UI 前置（Skija 渲染桥 + 设计包），编译期锁定 0.4.0，运行期向上兼容 [0.1.0-beta,)。
+# AtomLib：客户端 UI 前置（Skija 渲染桥 + 设计包），编译期锁定 0.4.0，运行期最低 0.4.0、向上兼容。
 # 专用服务器不需要安装。
 [[dependencies.${mod_id}]]
     modId="atomlib"
