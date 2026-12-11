@@ -463,6 +463,10 @@ public final class TradeManager {
                     .withStyle(ChatFormatting.GREEN));
             sendClosed(a);
             sendClosed(b);
+            // 交易已经改过双方余额、也把物品换进了背包：立刻静默重推一次，
+            // 顶栏余额与背包/邮箱计数才会当场与服务器一致（否则要等下次有人触发快照）。
+            ShopManager.refreshOnline(server, session.playerA);
+            ShopManager.refreshOnline(server, session.playerB);
         }
     }
 

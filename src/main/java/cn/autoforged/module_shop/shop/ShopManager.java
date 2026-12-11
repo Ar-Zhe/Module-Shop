@@ -1312,6 +1312,26 @@ public final class ShopManager {
         sendSnapshot(player, tab, silent, false);
     }
 
+    /**
+     * 玩家的钱包 / 背包被改动后，**立即**给在线的他重推一次静默快照。
+     *
+     * <p>为什么必须有：客户端顶栏余额（{@code ClientShopData.balance}）只在收到快照时才更新，
+     * 而账单里的「当前余额」是客户端自己另外拉的（外壳最多 60 秒一次）。任何一条改钱的路径如果不推快照，
+     * 玩家就会看到「钱莫名其妙少了 / 多了」，以及「顶栏和账单两个地方的数字不一样」。
+     *
+     * <p>离线玩家不需要（下次登录 {@link #sendSnapshot} 会带上最新余额）；{@code silent=true}
+     * 保证只更新数据、不抢玩家当前界面。
+     */
+    public static void refreshOnline(MinecraftServer server, @Nullable UUID playerId) {
+        if (server == null || playerId == null) {
+            return;
+        }
+        ServerPlayer online = server.getPlayerList().getPlayer(playerId);
+        if (online != null) {
+            sendSnapshot(online, null, true);
+        }
+    }
+
     /** 已发给各在线玩家的购物城货架指纹：未变化时快照直接带 mallUnchanged=true，避免每次开商店/动钱重传上万件商品。 */
     private static final Map<UUID, Long> LAST_SENT_MALL_HASH = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -2179,6 +2199,8 @@ public final class ShopManager {
             case "admin_shop_icon_set" -> adminShopIconSet(player, tag);
             case "admin_media_upload" -> adminMediaUpload(player, tag);
             case "cfg_open" -> cfgOpenUi(player);
+            // 跨存档商品配置：把全局镜像（上一次配置好的商品池）一键导入当前存档。
+            case "admin_sync_import" -> catalogSyncImport(player);
             // 编辑布局里右键余额 → 改货币名称（空 = 恢复配置默认）
             case "admin_currency_set" -> adminCurrencySet(player, tag);
             // 商店设置 → 摊位：自动下架时间（永久 / 游戏时间 / 现实时间）
@@ -8621,9 +8643,38 @@ public final class ShopManager {
         if (!requireAdmin(player)) {
             return;
         }
+        // 换存档后第一次打开配置管理：如果本存档商品还是默认种子、而上一次的商品配置镜像还在，
+        // 就提示一句怎么一键导回来（免得服主以为配置丢了）。
+        if (cn.autoforged.module_shop.shop.CatalogSync.needsImportPrompt(player.server)) {
+            notifyPlayer(player, Component.translatable("msg.module_shop.catalog_sync_hint")
+                    .withStyle(ChatFormatting.YELLOW));
+        }
         CompoundTag out = new CompoundTag();
         out.putString("kind", "cfg_open_ui");
         cn.autoforged.module_shop.network.payload.ClientboundShopSyncPayload.send(player, out);
+    }
+
+    /**
+     * 管理员：把全局镜像（上一次商品配置）一键导入当前存档。
+     *
+     * <p>用于「换存档后商品没了」的补救：覆盖商品域（商店 / 收购 / 购物城 / 兑换），
+     * 不动玩家余额、拍卖、邮件等运行数据。
+     */
+    private static void catalogSyncImport(ServerPlayer player) {
+        if (!canEditAdmin(player)) {
+            return;
+        }
+        boolean ok = cn.autoforged.module_shop.shop.CatalogSync.importNow(player.server);
+        if (!ok) {
+            notifyPlayer(player, Component.translatable("msg.module_shop.catalog_sync_none")
+                    .withStyle(ChatFormatting.RED));
+            return;
+        }
+        data(player.server).setDirty();
+        sendSnapshot(player, "admin");
+        broadcastSnapshots(player.server);
+        notifyPlayer(player, Component.translatable("msg.module_shop.catalog_sync_imported")
+                .withStyle(ChatFormatting.GREEN));
     }
 
     private static void adminShopTitleSet(ServerPlayer player, CompoundTag tag) {

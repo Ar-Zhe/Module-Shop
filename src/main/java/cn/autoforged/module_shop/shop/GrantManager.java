@@ -232,6 +232,8 @@ public final class GrantManager {
         int total = 0;
         int offline = 0;
         int clamped = 0;
+        // 出锁后再推快照：整份快照的序列化不轻，不该占着全局 LOCK 做。
+        List<UUID> refreshAfterLock = new ArrayList<>();
         synchronized (ShopManager.LOCK) {
             for (UUID id : new LinkedHashSet<>(targets)) {
                 if (id == null) {
@@ -260,9 +262,14 @@ public final class GrantManager {
                                 .withStyle(ChatFormatting.GOLD));
                     }
                     online.playNotifySound(SoundEvents.NOTE_BLOCK_PLING.value(), SoundSource.PLAYERS, 1.0F, 1.5F);
+                    refreshAfterLock.add(id);
                 }
             }
             data.setDirty();
+        }
+        // 管理员发钱同样要立刻刷新在线玩家的顶栏余额，否则他要点开又关掉商店才能看到钱。
+        for (UUID id : refreshAfterLock) {
+            ShopManager.refreshOnline(server, id);
         }
         return new MoneyResult(total, offline, clamped);
     }
@@ -453,6 +460,8 @@ public final class GrantManager {
                         .withStyle(ChatFormatting.GOLD));
             }
             online.playNotifySound(SoundEvents.NOTE_BLOCK_PLING.value(), SoundSource.PLAYERS, 1.0F, 1.5F);
+            // 调用方已持有 ShopManager.LOCK（同线程重入安全）：发放界面走这里，也要立刻刷新顶栏余额。
+            ShopManager.refreshOnline(server, id);
         }
         return new MoneyResult(1, online == null ? 1 : 0, clamped);
     }

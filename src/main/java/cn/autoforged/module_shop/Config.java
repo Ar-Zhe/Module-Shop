@@ -28,6 +28,8 @@ public final class Config {
     public final ForgeConfigSpec.BooleanValue allowPlayerTransfer;
     /** 新世界是否用客户端 / 服务器默认模板初始化商店。 */
     public final ForgeConfigSpec.BooleanValue templateInitEnabled;
+    /** 跨存档同步商品配置（见 {@link cn.autoforged.module_shop.shop.CatalogSync}）。 */
+    public final ForgeConfigSpec.BooleanValue crossWorldCatalogSync;
 
     // ---- 每日商店 ----
     public final ForgeConfigSpec.IntValue dailyShopSlots;
@@ -181,6 +183,13 @@ public final class Config {
 
         builder.push("shop_template");
         templateInitEnabled = builder.comment("新世界首次启动时，是否用 config/moduleshop/shop_config.json 初始化商店（只在新世界且商品仍是默认时生效）").define("templateInitEnabled", true);
+        crossWorldCatalogSync = builder.comment(
+                        "跨存档同步商品配置（默认开）。管理员改动每日商店 / 每日收购 / 购物城 / 货币兑换的商品池",
+                        "（含品质权重、保底、每日格数）后，自动镜像到 config/moduleshop/catalog_sync.mshop；",
+                        "换到新存档（商品仍是默认种子）时会自动恢复，解决「配置完换存档就看不到了」。",
+                        "关闭后商品池只保存在当前世界存档里（=旧版行为）。",
+                        "注意：刷新价格/次数、补货、手续费、出货箱规则本来就在 config 里，不受此开关影响。")
+                .define("crossWorldCatalogSync", true);
         builder.pop();
 
         builder.push("daily_shop");

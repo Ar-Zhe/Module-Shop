@@ -2,6 +2,25 @@
 
 遵循 [语义化版本](https://semver.org/lang/zh-CN/)。模组版本与 API 版本独立维护（当前模组 `1.8.4`，公共 API `1.5.0`）。
 
+## [未发布]
+
+以下修复与 1.21.1 主线同日同步，**未变更版本号**（仍是 `1.8.4`）。
+
+### 修复
+
+- **修复「钱莫名其妙少了 / 顶栏与账单两个余额不一样」**：新增 `ShopManager.refreshOnline(server, uuid)`，在所有会改动钱包的路径后立即给在线玩家静默重推一次快照。原先只有商店/拍卖/摊位的成交路径会推快照，以下几条路径改完钱却不推，客户端顶栏余额会一直停在旧值，直到下次有人触发快照才「突然」变化：
+  - 公共 API `ModuleShopApi.economy().add()` / `take()`（含 HTTP `/players/{uuid}/add`、`/take` 与 KubeJS 调用）；
+  - 管理员发钱 `/shop admin money` 全量/指定目标，以及发放界面的金额部分（`GrantManager`）；
+  - 玩家面对面交易成交（`TradeManager`，双方余额与背包同时变化）；
+  - `economy().take()` 同时改为走统一扣款入口 `ShopManager.debit(...)`，不再自己 `account.balance -= amount`；并补上 `uuidForEvents`，避免读档重建的账户因该字段为空而丢掉 `BalanceChangedEvent`。
+- **修复「每日商店 / 每日收购配置完保存，换个存档就看不到了」**：这不是保存失败，而是两个存储域——商品池存在世界存档（`world/data/module_shop_data.dat`），而出货箱规则、刷新价格、补货、手续费存在全局 `config/module_shop-common.toml`，所以换存档后「商品没了、但刷新价格还在」。新增跨存档同步把两个口径对齐：
+  - 新增 `shop/CatalogSync`：管理员改动商品池后自动镜像到 `config/moduleshop/catalog_sync.mshop`；1.20.1 分支没有统一的商品目录事件，这里改用**内容指纹**判断（每 5 秒比一次，变了才写盘），任何改动路径都不会漏；指纹不含库存，玩家购买不会触发写盘；
+  - 新存档启动时（商品仍是模组自带种子默认、且没有 `shop_config.*` 默认模板）自动从镜像恢复；**默认模板优先**，不覆盖整合包作者显式分发的配置；
+  - 需要手动覆盖时：`/shop admin syncimport` 一键导回；打开「配置管理」时若发现本存档仍是默认商品而上一次的配置还在，会给管理员一条提示；
+  - 新增配置项 `shop_template.crossWorldCatalogSync`（默认 `true`），关掉即回到旧行为；
+  - 「配置管理」页新增作用范围说明：商品池 / 权重 / 保底 = 本存档（已自动备份），刷新价格 / 补货 / 手续费 = 全服配置；
+  - 镜像只含商品域（`SHOP / BUYBACK / MALL / EXCHANGE` 四段），绝不涉及玩家余额、拍卖、求购、邮件、兑换码等运行数据。
+
 ## [1.8.4]
 
 构建产物：`Module-Shop-1.8.4-for-Forge-1.20.1.jar` 与 `module_shop-1.8.4-forge-1.20.1-api.jar`；PATCH 修复（同步 1.21.1 `1.8.4`），向后兼容旧存档 / 配置 / 附属模组，保留历史全部版本 jar。

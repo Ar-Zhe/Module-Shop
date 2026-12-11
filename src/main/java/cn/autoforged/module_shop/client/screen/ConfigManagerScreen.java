@@ -277,8 +277,13 @@ public class ConfigManagerScreen extends SkiaDialog {
         String listHint = Component.translatable("gui.module_shop.cfg.list_hint").getString();
         small(canvas, listHint, innerX, topY + 18.0F, innerW, IOStyle.TEXT_2);
 
+        // 作用范围说明：商品池跟存档走（但已自动备份到全局镜像），刷新价格 / 补货 / 手续费本来就在 config 里。
+        // 换存档后商品仍是默认时，服务端会在打开本页时提示用 /shop admin syncimport 一键导回。
+        String scopeHint = Component.translatable("gui.module_shop.cfg.scope_hint").getString();
+        small(canvas, scopeHint, innerX, topY + 31.0F, innerW, IOStyle.TEXT_2);
+
         if (this.skSearch != null) {
-            this.skSearch.bounds(innerX, topY + 25.0F, innerW, 16.0F);
+            this.skSearch.bounds(innerX, topY + 43.0F, innerW, 16.0F);
         }
 
         List<ConfigEntry> visibleEntries = new ArrayList<>();
@@ -294,7 +299,7 @@ public class ConfigManagerScreen extends SkiaDialog {
         float btnY = y + h - PAD - btnH;
         float progressH = transferring ? 22.0F : 0.0F;
         float statusY = btnY - progressH - 14.0F;
-        float listY = topY + 45.0F;
+        float listY = topY + 64.0F;
         float listH = Math.max(70.0F, statusY - 6.0F - listY);
 
         card(canvas, innerX, listY, innerW, listH);

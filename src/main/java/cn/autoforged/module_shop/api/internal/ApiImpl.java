@@ -87,6 +87,21 @@ public final class ApiImpl {
         return data(server).accounts().get(uuid);
     }
 
+    /**
+     * 取账户，并补上 {@code uuidForEvents}。
+     *
+     * <p>读档重建的账户不会自动带这个字段（只有 {@code ShopSavedData.account(uuid)} 才会顺手赋上），
+     * 而 {@code ShopManager.credit/debit} 靠它决定要不要发布 {@code BalanceChangedEvent}。
+     * 这里统一补齐，否则通过公共 API 改钱时附属模组收不到余额变更通知。
+     */
+    private static PlayerAccount accountForEvents(MinecraftServer server, UUID uuid) {
+        PlayerAccount account = account(server, uuid);
+        if (account != null) {
+            account.uuidForEvents = uuid;   // 不写存档，只用于事件/日志反查
+        }
+        return account;
+    }
+
     private static void notifyOnline(MinecraftServer server, UUID uuid, Component message) {
         ServerPlayer online = server.getPlayerList().getPlayer(uuid);
         if (online != null && message != null) {
@@ -141,7 +156,7 @@ public final class ApiImpl {
             if (amount <= 0L) {
                 return ApiResult.fail(ApiErrorCode.INVALID_ARGUMENT, "amount 必须 > 0（支出请用 take）");
             }
-            PlayerAccount account = account(server, target);
+            PlayerAccount account = accountForEvents(server, target);
             if (account == null) {
                 return ApiResult.fail(ApiErrorCode.UNKNOWN_PLAYER, "找不到该玩家的账户");
             }
@@ -162,6 +177,8 @@ public final class ApiImpl {
                     amount, account.balance, safeReason(reason));
             data(server).setDirty();
             notifyOnline(server, target, Component.translatable("msg.module_shop.received_money", credited));
+            // 在线玩家立即重推快照，否则顶栏余额会停在旧值，直到下次有人触发快照才“突然”变化。
+            ShopManager.refreshOnline(server, target);
             return ApiResult.ok(credited);
         }
 
@@ -178,7 +195,7 @@ public final class ApiImpl {
             if (amount <= 0L) {
                 return ApiResult.fail(ApiErrorCode.INVALID_ARGUMENT, "amount 必须 > 0（收入请用 add）");
             }
-            PlayerAccount account = account(server, target);
+            PlayerAccount account = accountForEvents(server, target);
             if (account == null) {
                 return ApiResult.fail(ApiErrorCode.UNKNOWN_PLAYER, "找不到该玩家的账户");
             }
@@ -188,14 +205,17 @@ public final class ApiImpl {
                         "余额不足：需要 " + amount + "，现有 " + account.balance);
             }
             long beforeBalance = account.balance;
-            account.balance -= amount;
+            // 走统一扣款入口：与商店 / 拍卖 / 交易同一条路径（余额终审 + BalanceChangedEvent），
+            // 不再自己 `account.balance -= amount`，避免这里成为第二条“直接改钱”的写路径。
+            if (ShopManager.debit(account, amount, safeReason(reason)) < 0L) {
+                return ApiResult.fail(ApiErrorCode.INSUFFICIENT_FUNDS,
+                        "余额不足：需要 " + amount + "，现有 " + beforeBalance);
+            }
             TransactionLog.record(server, target, TransactionLog.EXTERNAL, "API",
                     -amount, account.balance, safeReason(reason));
-            // 事件：余额变化（扣钱方向）
-            cn.autoforged.module_shop.api.event.ApiEvents.post(
-                    new cn.autoforged.module_shop.api.event.BalanceChangedEvent(
-                            target, beforeBalance, account.balance, -amount, safeReason(reason)));
             data(server).setDirty();
+            // 扣钱同样要立刻同步界面，否则玩家会看到旧余额，过一阵才“莫名其妙”变少。
+            ShopManager.refreshOnline(server, target);
             return ApiResult.ok(amount);
         }
 
@@ -363,7 +383,7 @@ public final class ApiImpl {
                 return ApiResult.fail(ApiErrorCode.INVALID_ARGUMENT, "amount 必须 > 0（支出请用 take）");
             }
             if (unit == null || !unit.physical()) {
-                PlayerAccount account = account(server, target);
+                PlayerAccount account = accountForEvents(server, target);
                 if (account == null) {
                     return ApiResult.fail(ApiErrorCode.UNKNOWN_PLAYER, "找不到该玩家的账户");
                 }
@@ -409,16 +429,8 @@ public final class ApiImpl {
         @Override
         public ApiResult<Long> take(UUID target, CurrencyUnit unit, long amount, String reason) {
             if (unit == null || !unit.physical()) {
-                ApiResult<Long> res = take(target, amount, reason);
-                if (res.isOk()) {
-                    MinecraftServer server = serverOrNull();
-                    ServerPlayer online = server == null || target == null
-                            ? null : server.getPlayerList().getPlayer(target);
-                    if (online != null) {
-                        ShopManager.sendSnapshot(online, null, true);
-                    }
-                }
-                return res;
+                // 星币账本：take(UUID, long, String) 内部已经负责余额扣减、流水、事件与在线快照刷新。
+                return take(target, amount, reason);
             }
             MinecraftServer server = serverOrNull();
             ApiResult<Void> guard = checkThread(server);
