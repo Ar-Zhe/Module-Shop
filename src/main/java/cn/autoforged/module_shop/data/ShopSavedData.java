@@ -671,6 +671,7 @@ public final class ShopSavedData extends SavedData {
 
         data.seedDefaultsIfEmpty();
         data.ensureEntryIds();
+        data.ensureUniqueEntryIds();
         return data;
     }
 
@@ -704,6 +705,59 @@ public final class ShopSavedData extends SavedData {
         if (changed) {
             setDirty();
         }
+    }
+
+    /**
+     * 跨三池保证稳定 ID 唯一（需求 2.1/2.3）。
+     *
+     * <p>旧存档合并、模板重复导入或手工粘贴都可能带来重复 ID。这里保留**第一次出现**的条目，
+     * 其余条目重新分配并记录警告：这样绑定/审计中的旧 ID 仍指向原条目，新副本也不会串绑。
+     * 不做全量重编号，避免破坏既有绑定。
+     *
+     * @return 被重新分配 ID 的条目数
+     */
+    public int ensureUniqueEntryIds() {
+        List<String> ids = new ArrayList<>();
+        List<java.util.function.Consumer<String>> setters = new ArrayList<>();
+        for (ConfiguredOffer offer : shopPool) {
+            if (offer != null) {
+                ids.add(offer.entryId);
+                setters.add(id -> offer.entryId = id);
+            }
+        }
+        for (ConfiguredOffer offer : buybackPool) {
+            if (offer != null) {
+                ids.add(offer.entryId);
+                setters.add(id -> offer.entryId = id);
+            }
+        }
+        for (MallItem item : mallPool) {
+            if (item != null) {
+                ids.add(item.entryId);
+                setters.add(id -> item.entryId = id);
+            }
+        }
+        int repaired = 0;
+        // 新 ID 理论上可能与后面条目的已有 ID 撞车，所以按扫描结果重试几轮，直到没有冲突。
+        for (int pass = 0; pass < 4; pass++) {
+            int[] bad = EntryIds.collisionIndexes(ids);
+            if (bad.length == 0) {
+                break;
+            }
+            for (int index : bad) {
+                String fresh = EntryIds.newId();
+                ids.set(index, fresh);
+                setters.get(index).accept(fresh);
+                repaired++;
+            }
+        }
+        if (repaired > 0) {
+            org.slf4j.LoggerFactory.getLogger("module_shop").warn(
+                    "商品稳定 ID 出现重复或缺失（跨每日商店/每日收购/购物城），已为 {} 条重新分配；"
+                            + "首次出现的条目保留原 ID，绑定与审计不会串到副本", repaired);
+            setDirty();
+        }
+        return repaired;
     }
 
     private ListTag saveOffers(List<ConfiguredOffer> offers, HolderLookup.Provider registries) {
@@ -787,6 +841,7 @@ public final class ShopSavedData extends SavedData {
         ShopSavedData data = new ShopSavedData();
         data.seedDefaultsIfEmpty();
         data.ensureEntryIds();
+        data.ensureUniqueEntryIds();
         return data;
     }
 
