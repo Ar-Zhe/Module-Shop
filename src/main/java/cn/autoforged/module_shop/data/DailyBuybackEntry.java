@@ -23,6 +23,10 @@ public final class DailyBuybackEntry {
     public String sourceOfferId = "";
     /** 下发快照时它在服务端 account 列表里的原始下标（不存档；客户端据此回传 serverIndex）。 */
     public transient int serverIndex = -1;
+    /** 仅客户端：访问策略判定为 LOCKED（未解锁），界面画锁标并拦截点击。 */
+    public transient boolean accessLocked;
+    /** 仅客户端：锁定原因的 JSON 文本（由 AccessFilters.parseLockReason 还原）。 */
+    public transient String lockReason = "";
 
     public DailyBuybackEntry() {
     }

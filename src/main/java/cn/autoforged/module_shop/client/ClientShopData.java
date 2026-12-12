@@ -569,7 +569,12 @@ public final class ClientShopData {
         List<DailyShopEntry> newDaily = new ArrayList<>();
         ListTag dailyTag = tag.getList("dailyShop", Tag.TAG_COMPOUND);
         for (int i = 0; i < dailyTag.size(); i++) {
-            newDaily.add(DailyShopEntry.load(dailyTag.getCompound(i), registries));
+            CompoundTag c = dailyTag.getCompound(i);
+            DailyShopEntry entry = DailyShopEntry.load(c, registries);
+            // 访问策略：LOCKED 条目由服务端下发锁标与原因（HIDDEN 条目服务端不会下发）。
+            entry.accessLocked = c.getBoolean("accessLocked");
+            entry.lockReason = c.getString("lockReason");
+            newDaily.add(entry);
         }
         dailyShop = newDaily;
 
@@ -597,7 +602,11 @@ public final class ClientShopData {
         List<DailyBuybackEntry> newBuyback = new ArrayList<>();
         ListTag buybackTag = tag.getList("dailyBuyback", Tag.TAG_COMPOUND);
         for (int i = 0; i < buybackTag.size(); i++) {
-            newBuyback.add(DailyBuybackEntry.load(buybackTag.getCompound(i), registries));
+            CompoundTag c = buybackTag.getCompound(i);
+            DailyBuybackEntry entry = DailyBuybackEntry.load(c, registries);
+            entry.accessLocked = c.getBoolean("accessLocked");
+            entry.lockReason = c.getString("lockReason");
+            newBuyback.add(entry);
         }
         dailyBuyback = newBuyback;
 
@@ -711,6 +720,9 @@ public final class ClientShopData {
                 view.stock = c.contains("stock") ? c.getInt("stock") : -1;
                 view.sort = c.getInt("sort");
                 view.permanentLimit = c.getBoolean("permanentLimit");
+                // 访问策略：LOCKED 条目由服务端下发锁标与原因（HIDDEN 条目服务端不会下发）。
+                view.accessLocked = c.getBoolean("accessLocked");
+                view.lockReason = c.getString("lockReason");
                 if (!view.stack.isEmpty()) {
                     newMall.add(view);
                 }
@@ -1286,6 +1298,10 @@ public final class ClientShopData {
         public long price;
         public PriceSpec priceSpec = PriceSpec.ZERO;
         public Rarity rarity = Rarity.COMMON;
+        /** 访问策略判定为 LOCKED（未解锁）：界面画锁标并拦截点击。 */
+        public boolean accessLocked;
+        /** 锁定原因的 JSON 文本（由 AccessFilters.parseLockReason 还原）。 */
+        public String lockReason = "";
 
         public PriceSpec resolvePriceSpec() {
             if (priceSpec == null) {

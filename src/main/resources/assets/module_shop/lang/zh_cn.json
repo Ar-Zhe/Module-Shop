@@ -1226,6 +1226,7 @@
   "gui.module_shop.v2.showing": "显示 %s–%s / 共 %s 条",
   "gui.module_shop.v2.no_match": "没有符合条件的条目",
   "gui.module_shop.v2.sold_out": "售罄",
+  "gui.module_shop.v2.locked": "未解锁",
   "gui.module_shop.v2.buy": "购买",
   "gui.module_shop.v2.filter.mods": "模组分类",
   "gui.module_shop.v2.filter.title": "筛选",

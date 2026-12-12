@@ -215,7 +215,13 @@ public final class DailyPage implements ShopPage {
             }
             int left = e.remaining();
             f.host().items().add(e.stack, cols[0][0], ry + (V2.ROW - V2.ICON) / 2, V2.ICON, true);
-            V2.text(cv, cn.autoforged.module_shop.client.ui.ItemNames.display(e.stack), V2.FS, left > 0 ? IOStyle.TEXT : IOStyle.TEXT_3,
+            // 访问策略：LOCKED 条目名称变红并标注「未解锁」（购买仍由服务端终审拦截）。
+            String dailyName = cn.autoforged.module_shop.client.ui.ItemNames.display(e.stack);
+            if (e.accessLocked) {
+                dailyName = dailyName + " · " + tr("gui.module_shop.v2.locked");
+            }
+            V2.text(cv, dailyName, V2.FS,
+                    e.accessLocked ? IOStyle.RED : (left > 0 ? IOStyle.TEXT : IOStyle.TEXT_3),
                     cols[1][0], cy, cols[1][1], Text.Align.LEFT);
             V2.bold(cv, rarity, V2.FS_S, rc, cols[2][0], cy, cols[2][1], Text.Align.LEFT);
             PriceSpec spec = e.resolvePriceSpec();

@@ -271,7 +271,13 @@ public final class BuybackPage implements ShopPage {
             float nx = cols[1][0];
             float tagReserve = full ? (V2.tagWidth(fullLabel) + 5.0F) : 0.0F;
             float nameMaxW = Math.max(16.0F, cols[1][1] - tagReserve);
-            float nw = V2.text(cv, cn.autoforged.module_shop.client.ui.ItemNames.display(e.stack), V2.FS, full ? IOStyle.TEXT_3 : IOStyle.TEXT,
+            // 访问策略：LOCKED 条目名称变红并标注「未解锁」（出售仍由服务端终审拦截）。
+            String buybackName = cn.autoforged.module_shop.client.ui.ItemNames.display(e.stack);
+            if (e.accessLocked) {
+                buybackName = buybackName + " · " + tr("gui.module_shop.v2.locked");
+            }
+            float nw = V2.text(cv, buybackName, V2.FS,
+                    e.accessLocked ? IOStyle.RED : (full ? IOStyle.TEXT_3 : IOStyle.TEXT),
                     nx, cy, nameMaxW, Text.Align.LEFT);
             if (full) {
                 V2.tag(cv, fullLabel, IOStyle.TEXT_3, nx + Math.min(nw, nameMaxW) + 5, cy);

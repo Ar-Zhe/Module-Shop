@@ -310,7 +310,13 @@ public final class MallPage implements ShopPage {
             Draw.fill(cv, cols[0][0] - 5, ry + 3, 1.5F, V2.ROW - 6, 0.75F, IOStyle.rarity(v.rarity));
             f.host().items().add(v.stack, cols[0][0], ry + (V2.ROW - V2.ICON) / 2, V2.ICON, true);
             String name = cn.autoforged.module_shop.client.ui.ItemNames.display(v.stack);
-            V2.text(cv, name, V2.FS, sold ? IOStyle.TEXT_3 : IOStyle.TEXT, cols[1][0], cy, cols[1][1], Text.Align.LEFT);
+            // 访问策略：LOCKED 条目名称变红并标注「未解锁」（购买仍由服务端终审拦截）。
+            if (v.accessLocked) {
+                name = name + " · " + tr("gui.module_shop.v2.locked");
+            }
+            V2.text(cv, name, V2.FS,
+                    v.accessLocked ? IOStyle.RED : (sold ? IOStyle.TEXT_3 : IOStyle.TEXT),
+                    cols[1][0], cy, cols[1][1], Text.Align.LEFT);
             V2.text(cv, ShopScreen.mallModName(v.namespace()), V2.FS_S, IOStyle.TEXT_3, cols[2][0], cy, cols[2][1],
                     Text.Align.LEFT);
             boolean fav = MallFavorites.contains(ShopScreen.mallItemId(v));

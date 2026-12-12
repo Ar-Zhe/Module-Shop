@@ -1226,6 +1226,7 @@
   "gui.module_shop.v2.showing": "Showing %s–%s of %s",
   "gui.module_shop.v2.no_match": "Nothing matches the filters",
   "gui.module_shop.v2.sold_out": "Sold out",
+  "gui.module_shop.v2.locked": "Locked",
   "gui.module_shop.v2.buy": "Buy",
   "gui.module_shop.v2.filter.mods": "MODS",
   "gui.module_shop.v2.filter.title": "FILTERS",
