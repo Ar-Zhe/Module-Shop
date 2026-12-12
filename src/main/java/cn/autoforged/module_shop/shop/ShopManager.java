@@ -3,6 +3,10 @@ package cn.autoforged.module_shop.shop;
 import cn.autoforged.module_shop.Config;
 import cn.autoforged.module_shop.ModuleShopMod;
 import cn.autoforged.module_shop.admin.AdminEditType;
+import cn.autoforged.module_shop.api.access.AccessDecision;
+import cn.autoforged.module_shop.api.access.AccessState;
+import cn.autoforged.module_shop.api.access.ShopAccessRegistry;
+import cn.autoforged.module_shop.api.catalog.ShopScope;
 import cn.autoforged.module_shop.config.ShopTemplateStore;
 import cn.autoforged.module_shop.config.TemplateTransferManager;
 import cn.autoforged.module_shop.data.ActivityDay;
@@ -2129,6 +2133,62 @@ public final class ShopManager {
                 .withStyle(ChatFormatting.GREEN));
     }
 
+    // =========================================================== 访问策略
+
+    /** 抽卡候选过滤：HIDDEN 的条目不会进入当日列表；LOCKED 照常抽入，进店后标锁。 */
+    private static boolean hiddenFor(ServerPlayer player, ShopScope scope, ConfiguredOffer offer) {
+        if (player == null || offer == null || offer.stack == null || offer.stack.isEmpty()
+                || !ShopAccessRegistry.hasPolicies()) {
+            return false;
+        }
+        AccessDecision decision = ShopAccessRegistry.evaluate(player, scope, offer.entryId, offer.stack, false);
+        return !AccessFilters.playable(decision);
+    }
+
+    /**
+     * 购买/收购终审：HIDDEN 与 LOCKED 都必须拒绝，返回 true 表示已经提示并应停止结算。
+     *
+     * <p>1.20.1 这一版**不从每日列表里剥离 HIDDEN 条目**（避免列表下标与账号下标错位，客户端寻址是下一批的事），
+     * 所以在购买/收购这一步做终审兜底；HIDDEN 条目在抽卡阶段已经不会进入新列表。
+     */
+    private static boolean denyAccess(ServerPlayer player, ShopScope scope, String entryId, ItemStack stack) {
+        AccessDecision decision;
+        try {
+            decision = ShopAccessRegistry.evaluate(player, scope, entryId, stack, true);
+        } catch (Throwable error) {
+            // 访问策略自己已经吞异常，这里再兜一层，绝不让附属的异常卡住交易。
+            return false;
+        }
+        if (decision == null || decision.state() == AccessState.ALLOW) {
+            return false;
+        }
+        if (decision.state() == AccessState.LOCKED) {
+            notifyPlayer(player, Component.translatable("msg.module_shop.access_locked")
+                    .withStyle(ChatFormatting.RED));
+            Component reason = decision.lockReason();
+            if (reason != null) {
+                notifyPlayer(player, reason.copy().withStyle(ChatFormatting.GRAY));
+            }
+        } else {
+            notifyPlayer(player, Component.translatable("msg.module_shop.access_hidden")
+                    .withStyle(ChatFormatting.RED));
+        }
+        return true;
+    }
+
+    /** 锁定条目下发 accessLocked + lockReason（JSON 文本），客户端据此画锁标与悬浮原因。 */
+    private static void writeAccessLock(CompoundTag tag, @Nullable AccessDecision decision,
+            HolderLookup.Provider regs) {
+        if (tag == null || decision == null || decision.state() != AccessState.LOCKED) {
+            return;
+        }
+        tag.putBoolean("accessLocked", true);
+        String reason = AccessFilters.lockReasonJson(decision.lockReason(), regs);
+        if (reason != null && !reason.isBlank()) {
+            tag.putString("lockReason", reason);
+        }
+    }
+
     // =========================================================== 动作分发
 
     public static void handleAction(ServerPlayer player, CompoundTag tag) {
@@ -2742,6 +2802,9 @@ public final class ShopManager {
                 return;
             }
             DailyShopEntry entry = account.dailyShop.get(index);
+            if (denyAccess(player, ShopScope.DAILY_SHOP, entry.sourceOfferId, entry.stack)) {
+                return;
+            }
             // 需求 11：上限按物品计算，而不是同一品质的所有物品共用一个上限。
             int remaining = entry.limit - entry.bought;
             if (remaining <= 0) {
@@ -2829,6 +2892,9 @@ public final class ShopManager {
                 return;
             }
             MallItem item = data.mallPool.get(index);
+            if (denyAccess(player, ShopScope.MALL, item.entryId, item.stack)) {
+                return;
+            }
             // 「个人库存」或「每人永久限购」模式下 stock 是每个玩家各自的上限，可用量要减去这个人已经买走的。
             boolean personal = Config.mallStockPersonal();
             boolean usePersonal = personal || item.permanentLimit;
@@ -4044,6 +4110,9 @@ public final class ShopManager {
                 return;
             }
             DailyBuybackEntry entry = account.dailyBuyback.get(index);
+            if (denyAccess(player, ShopScope.DAILY_BUYBACK, entry.sourceOfferId, entry.stack)) {
+                return;
+            }
             PriceSpec entrySpec = entry.resolvePriceSpec();
             if (!entrySpec.isValid()) {
                 notifyPlayer(player, Component.translatable("msg.module_shop.invalid_price").withStyle(ChatFormatting.RED));

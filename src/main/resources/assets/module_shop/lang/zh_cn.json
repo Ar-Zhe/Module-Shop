@@ -742,6 +742,8 @@
   "msg.module_shop.catalog_sync_imported": "已导入上次的商品配置（每日商店 / 收购 / 购物城 / 兑换）",
   "msg.module_shop.catalog_sync_none": "没有可导入的商品配置（config/moduleshop/catalog_sync.mshop 不存在）",
   "msg.module_shop.catalog_sync_hint": "本存档的商品还是默认内容，但上一次的商品配置有备份：执行 /shop admin syncimport 可一键导入",
+  "msg.module_shop.access_locked": "这件商品暂未解锁",
+  "msg.module_shop.access_hidden": "这件商品当前不可购买",
   "gui.module_shop.cfg.scope_hint": "商品池/权重/保底：本存档（已自动备份）· 刷新价格/补货/手续费：全服",
   "msg.module_shop.admin_rerolled_all": "已按当前商品池为全服玩家重新抽取今日「%s」清单",
   "gui.module_shop.field.color": "日程颜色（#RRGGBB，留空=橙）",

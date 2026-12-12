@@ -742,6 +742,8 @@
   "msg.module_shop.catalog_sync_imported": "Imported your previous catalog (daily shop / buyback / mall / exchange)",
   "msg.module_shop.catalog_sync_none": "No catalog backup to import (config/moduleshop/catalog_sync.mshop not found)",
   "msg.module_shop.catalog_sync_hint": "This world still has the default catalog, but a backup of your previous catalog exists: run /shop admin syncimport to import it",
+  "msg.module_shop.access_locked": "This item is not unlocked yet",
+  "msg.module_shop.access_hidden": "This item is not available right now",
   "gui.module_shop.cfg.scope_hint": "Catalog/weights/guarantee: this world (auto-backed up) · prices/restock/fees: global",
   "msg.module_shop.admin_rerolled_all": "Re-rolled today's \"%s\" list for all players",
   "gui.module_shop.field.color": "Schedule color (#RRGGBB, blank = orange)",
