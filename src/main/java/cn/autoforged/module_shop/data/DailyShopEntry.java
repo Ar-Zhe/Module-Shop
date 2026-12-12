@@ -16,6 +16,13 @@ public final class DailyShopEntry {
     public int bought;
     /** 需求 7/11：该物品当日的可购买上限（来自管理员配置的数量，按物品区分）。 */
     public int limit = 1;
+    /**
+     * 生成这条报价的商品池条目的稳定 ID（{@link ConfiguredOffer#entryId}，需求 2.1）。
+     * 只在非空时写入存档键 {@code sourceOfferId}。
+     */
+    public String sourceOfferId = "";
+    /** 下发快照时它在服务端 account 列表里的原始下标（不存档；客户端据此回传 serverIndex）。 */
+    public transient int serverIndex = -1;
 
     public DailyShopEntry() {
     }
@@ -55,6 +62,9 @@ public final class DailyShopEntry {
         tag.putString("rarity", rarity.id());
         tag.putInt("bought", bought);
         tag.putInt("limit", limit);
+        if (!EntryIds.isBlank(sourceOfferId)) {
+            tag.putString("sourceOfferId", sourceOfferId);
+        }
         return tag;
     }
 
@@ -66,6 +76,8 @@ public final class DailyShopEntry {
         entry.bought = tag.getInt("bought");
         // 兼容旧存档：没有 limit 时退回品质默认上限，保证已有数据仍可玩。
         entry.limit = tag.contains("limit") ? tag.getInt("limit") : entry.rarity.purchaseLimit();
+        // 旧存档没有 sourceOfferId：读成空串（按物品回查池条目）。
+        entry.sourceOfferId = tag.getString("sourceOfferId");
         return entry;
     }
 }

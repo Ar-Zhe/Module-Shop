@@ -2,8 +2,12 @@ package cn.autoforged.module_shop.api.internal;
 
 import cn.autoforged.module_shop.Config;
 import net.minecraft.nbt.CompoundTag;
+import cn.autoforged.module_shop.api.AdminAuthApi;
 import cn.autoforged.module_shop.api.ApiErrorCode;
 import cn.autoforged.module_shop.api.ApiResult;
+import cn.autoforged.module_shop.api.catalog.CatalogEntryView;
+import cn.autoforged.module_shop.api.catalog.ShopCatalogApi;
+import cn.autoforged.module_shop.api.catalog.ShopScope;
 import cn.autoforged.module_shop.api.DailyApi;
 import cn.autoforged.module_shop.api.EconomyApi;
 import cn.autoforged.module_shop.api.HistoryApi;
@@ -21,6 +25,7 @@ import cn.autoforged.module_shop.api.view.SignInView;
 import cn.autoforged.module_shop.api.view.TransactionInfo;
 import cn.autoforged.module_shop.data.DailyBuybackEntry;
 import cn.autoforged.module_shop.data.DailyShopEntry;
+import cn.autoforged.module_shop.data.ConfiguredOffer;
 import cn.autoforged.module_shop.data.MailEntry;
 import cn.autoforged.module_shop.data.MallItem;
 import cn.autoforged.module_shop.data.PlayerAccount;
@@ -33,15 +38,18 @@ import cn.autoforged.module_shop.shop.currency.PhysicalCurrencyConfig.CurrencyTi
 import cn.autoforged.module_shop.shop.currency.PhysicalCurrencyConfig.ResolvedTier;
 import cn.autoforged.module_shop.shop.currency.PhysicalCurrencyEngine;
 import cn.autoforged.module_shop.shop.mail.MailTemplates;
+import cn.autoforged.module_shop.shop.auth.AdminAuthService;
 import cn.autoforged.module_shop.shop.ShopManager;
 import cn.autoforged.module_shop.shop.TransactionLog;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -1435,6 +1443,94 @@ public final class ApiImpl {
                 ShopManager.sendSnapshot(online, null, true);
             }
             return ApiResult.ok();
+        }
+    }
+
+    // ------------------------------------------------------------------ 商品目录 / 管理员鉴权（API 1.6）
+
+    /** 管理员权限查询：直接复用商店自身的判定与提示流程，不再维护第二套规则。 */
+    public static final class AdminAuth implements AdminAuthApi {
+        @Override
+        public boolean canEditAdmin(@Nullable ServerPlayer player) {
+            return AdminAuthService.canEditAdmin(player);
+        }
+
+        @Override
+        public boolean requireUnlockedAdmin(@Nullable ServerPlayer player) {
+            return ShopManager.requireUnlockedAdmin(player);
+        }
+    }
+
+    /**
+     * 商品目录只读实现：直接读三池的**配置**定义（玩家每天抽到的实例不在这里），返回管理视角全量。
+     *
+     * <p>{@code entryId} 为空时（极旧数据还没被 {@code ShopSavedData.ensureEntryIds} 补齐）照实返回空串，
+     * 附属应按「无稳定 ID」处理，**不要**回退成列表下标——下标会随增删移位，绑错商品。
+     */
+    public static final class Catalog implements ShopCatalogApi {
+        @Override
+        public List<CatalogEntryView> entries(ShopScope scope) {
+            List<CatalogEntryView> out = new ArrayList<>();
+            MinecraftServer server = ModuleShopApi.server();
+            if (server == null || scope == null) {
+                return out;
+            }
+            ShopSavedData data = data(server);
+            switch (scope) {
+                case MALL -> {
+                    for (MallItem item : data.mallPool) {
+                        if (item == null || item.stack == null || item.stack.isEmpty()) {
+                            continue;
+                        }
+                        out.add(new CatalogEntryView(ShopScope.MALL, item.entryId, item.stack,
+                                item.price, item.stock, item.unlimited()));
+                    }
+                }
+                case DAILY_SHOP -> {
+                    for (ConfiguredOffer offer : data.shopPool) {
+                        if (offer == null || offer.stack == null || offer.stack.isEmpty()) {
+                            continue;
+                        }
+                        // 配置池的 amount 就是「每日可购买上限」，0 表示未配置（按场景默认值，视为不限量）。
+                        out.add(new CatalogEntryView(ShopScope.DAILY_SHOP, offer.entryId, offer.stack,
+                                offer.price, offer.amount, offer.amount <= 0));
+                    }
+                }
+                case DAILY_BUYBACK -> {
+                    for (ConfiguredOffer offer : data.buybackPool) {
+                        if (offer == null || offer.stack == null || offer.stack.isEmpty()) {
+                            continue;
+                        }
+                        // 收购侧 amount 是「每日可收购次数上限」，0 表示未配置（视为不限量）。
+                        out.add(new CatalogEntryView(ShopScope.DAILY_BUYBACK, offer.entryId, offer.stack,
+                                offer.price, offer.amount, offer.amount <= 0));
+                    }
+                }
+            }
+            return out;
+        }
+
+        @Override
+        public Optional<CatalogEntryView> find(ShopScope scope, String entryId) {
+            if (scope == null || entryId == null || entryId.isBlank()) {
+                return Optional.empty();
+            }
+            for (CatalogEntryView view : entries(scope)) {
+                if (entryId.equals(view.entryId())) {
+                    return Optional.of(view);
+                }
+            }
+            return Optional.empty();
+        }
+
+        @Override
+        public void invalidatePlayerView(UUID playerId) {
+            ShopManager.invalidateMallViews(playerId);
+        }
+
+        @Override
+        public void invalidateAllViews() {
+            ShopManager.invalidateAllMallViews();
         }
     }
 

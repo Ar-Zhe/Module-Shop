@@ -155,7 +155,11 @@ public final class ShopManager {
         sendSpecial(player, "admin_auth_prompt", out);
     }
 
-    private static boolean requireUnlockedAdmin(@Nullable ServerPlayer player) {
+    /**
+     * 管理员编辑前的守卫：不满足条件会给玩家发提示（并弹出密码框），然后返回 {@code false}。
+     * 对附属模组开放（{@code ModuleShopApi.adminAuth().requireUnlockedAdmin}），规则只此一份。
+     */
+    public static boolean requireUnlockedAdmin(@Nullable ServerPlayer player) {
         if (player == null || !player.hasPermissions(2)) {
             return false;
         }
@@ -1855,6 +1859,26 @@ public final class ShopManager {
 
     /** 本 tick 内是否有人请求过全服快照（见 {@link #broadcastSnapshots}）。只在服务端主线程读写。 */
     private static boolean broadcastPending;
+
+    /**
+     * 让某个玩家的购物城货架指纹失效：下一次快照会重新下发完整货架（最新库存 + 最新数据）。
+     *
+     * <p>只在服务端主线程调用；{@code null} 表示所有在线玩家。这里**不立即发送**，只把全服快照标记为待发，
+     * 由 tick 末尾的 {@link #flushBroadcastSnapshots} 合并成一次静默重推。
+     */
+    public static void invalidateMallViews(@Nullable UUID viewerId) {
+        if (viewerId == null) {
+            LAST_SENT_MALL_HASH.clear();
+        } else {
+            LAST_SENT_MALL_HASH.remove(viewerId);
+        }
+        broadcastPending = true;
+    }
+
+    /** 让所有在线玩家的购物城货架指纹失效（见 {@link #invalidateMallViews}）。 */
+    public static void invalidateAllMallViews() {
+        invalidateMallViews(null);
+    }
 
     /**
      * 静默地把最新快照推送给所有在线玩家，保证摊位等展示数据实时同步。

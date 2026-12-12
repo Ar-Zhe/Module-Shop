@@ -16,6 +16,12 @@ public final class ConfiguredOffer {
     public Rarity rarity = Rarity.COMMON;
     /** 需求 6/7：数量（可购买/可收购上限）。0 表示未配置，使用对应场景的默认值。 */
     public int amount;
+    /**
+     * 商品稳定 ID（需求 2.1，见 {@link EntryIds}）：跨重启与配置变更不变。
+     * 空串表示尚未分配（旧存档、旧模板读入时），由 {@code ShopSavedData.ensureEntryIds()} 补齐。
+     * 只在非空时写入存档键 {@code entryId}，未分配时存档内容与旧版一致。
+     */
+    public String entryId = "";
 
     public ConfiguredOffer() {
     }
@@ -55,6 +61,9 @@ public final class ConfiguredOffer {
         resolvePriceSpec().writeToParent(tag, "priceSpec", "price");
         tag.putString("rarity", rarity.id());
         tag.putInt("amount", amount);
+        if (!EntryIds.isBlank(entryId)) {
+            tag.putString("entryId", entryId);
+        }
         return tag;
     }
 
@@ -64,6 +73,8 @@ public final class ConfiguredOffer {
         offer.setPriceSpec(PriceSpec.readFromParent(tag, "priceSpec", "price"));
         offer.rarity = Rarity.byId(tag.getString("rarity"));
         offer.amount = tag.getInt("amount");
+        // 旧存档没有 entryId：读成空串，留给 ShopSavedData.ensureEntryIds() 补齐。
+        offer.entryId = tag.getString("entryId");
         return offer;
     }
 }

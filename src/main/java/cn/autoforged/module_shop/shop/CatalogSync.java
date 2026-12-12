@@ -50,6 +50,8 @@ public final class CatalogSync {
     private static int tickCounter;
     /** 上次镜像时的商品域指纹（0 = 本次启动还没写过）。 */
     private static long lastMirroredHash;
+    /** 有目录事件主动通知过：绕过 5 秒周期，下一个 tick 立刻比对。 */
+    private static volatile boolean forceCheck;
 
     private CatalogSync() {
     }
@@ -107,13 +109,24 @@ public final class CatalogSync {
      * （单件上架 / 批量导入 / 删除 / 改价 / 整包导入 / 删模组 / 模板导入 / reload），
      * 挂钩漏一处就会「改了没同步」，而指纹对比天然全覆盖。
      */
+    /**
+     * 商品池有改动（由 {@code CatalogEvents} 通知）：让下一个 tick 立刻比对一次，不等 5 秒周期。
+     *
+     * <p>1.20.1 仍以内容指纹为准，这里只是把「检查时机」提前，避免管理员改完要等几秒才落盘。
+     */
+    public static void markDirty() {
+        forceCheck = true;
+    }
+
     public static void tick(MinecraftServer server) {
         if (server == null || !enabled()) {
             return;
         }
-        if (++tickCounter % CHECK_INTERVAL_TICKS != 0) {
+        boolean due = forceCheck || ++tickCounter % CHECK_INTERVAL_TICKS == 0;
+        if (!due) {
             return;
         }
+        forceCheck = false;
         try {
             ShopSavedData data = ShopManager.data(server);
             if (data == null) {

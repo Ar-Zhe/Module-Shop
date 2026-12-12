@@ -1,6 +1,7 @@
 package cn.autoforged.module_shop.api;
 
 import cn.autoforged.module_shop.api.internal.ApiImpl;
+import cn.autoforged.module_shop.api.catalog.ShopCatalogApi;
 import net.minecraft.server.MinecraftServer;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.eventbus.api.IEventBus;
@@ -29,6 +30,10 @@ public final class ModuleShopApi {
     private static final DailyApi DAILY = new ApiImpl.Daily();
     private static final ShopApi SHOP = new ApiImpl.Shop();
     private static final RewardApi REWARD = new ApiImpl.Reward();
+    /** 商品目录（API 1.6，稳定 ID 自 API 1.7）。 */
+    private static final ShopCatalogApi CATALOG = new ApiImpl.Catalog();
+    /** 管理员鉴权查询（API 1.6）。 */
+    private static final AdminAuthApi ADMIN_AUTH = new ApiImpl.AdminAuth();
 
     private ModuleShopApi() {
     }
@@ -60,6 +65,16 @@ public final class ModuleShopApi {
     /** 商店只读查询（商品/价格/库存）。 */
     public static ShopApi shop() {
         return SHOP;
+    }
+
+    /** 商品目录只读查询（三个配置池的管理视角全量 + 稳定 {@code entryId}）。 */
+    public static ShopCatalogApi catalog() {
+        return CATALOG;
+    }
+
+    /** 管理员鉴权查询（能否编辑管理项 / 是否已解锁密码锁）；与商店自身的判定规则同源。 */
+    public static AdminAuthApi adminAuth() {
+        return ADMIN_AUTH;
     }
 
     /** 对外事件总线（业务成功之后发布；监听器异常不影响已完成的事务）。 */

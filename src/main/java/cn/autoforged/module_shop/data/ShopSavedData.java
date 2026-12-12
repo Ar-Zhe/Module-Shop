@@ -670,7 +670,40 @@ public final class ShopSavedData extends SavedData {
         data.sidebarLayout.setBrandIconId(layout.brandIconId());
 
         data.seedDefaultsIfEmpty();
+        data.ensureEntryIds();
         return data;
+    }
+
+    /**
+     * 为三池中缺少稳定 ID 的条目生成 {@link EntryIds} 并写回（需求 2.1）。
+     *
+     * <p>已有 ID 的条目一律不动；只要补齐过就标记存档脏，下一次保存即落地。
+     * 旧存档 / 旧模板读入后由 {@link #load} 末尾调用，管理员新增条目后由调用方兜底，
+     * 保证 {@code entryId} 永远不会在内存里长期为空。
+     */
+    public void ensureEntryIds() {
+        boolean changed = false;
+        for (ConfiguredOffer offer : shopPool) {
+            if (offer != null && EntryIds.isBlank(offer.entryId)) {
+                offer.entryId = EntryIds.newId();
+                changed = true;
+            }
+        }
+        for (ConfiguredOffer offer : buybackPool) {
+            if (offer != null && EntryIds.isBlank(offer.entryId)) {
+                offer.entryId = EntryIds.newId();
+                changed = true;
+            }
+        }
+        for (MallItem item : mallPool) {
+            if (item != null && EntryIds.isBlank(item.entryId)) {
+                item.entryId = EntryIds.newId();
+                changed = true;
+            }
+        }
+        if (changed) {
+            setDirty();
+        }
     }
 
     private ListTag saveOffers(List<ConfiguredOffer> offers, HolderLookup.Provider registries) {
@@ -753,6 +786,7 @@ public final class ShopSavedData extends SavedData {
     private static ShopSavedData create() {
         ShopSavedData data = new ShopSavedData();
         data.seedDefaultsIfEmpty();
+        data.ensureEntryIds();
         return data;
     }
 

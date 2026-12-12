@@ -35,6 +35,12 @@ public final class MallItem {
     /** 是否开启“每人永久限购（不随商城刷新补货）”：开启后 stock 表示每人终身上限，定时/定时刷新不清空该物品限购记录。 */
     public boolean permanentLimit = false;
     /**
+     * 商品稳定 ID（需求 2.1，见 {@link EntryIds}）：跨重启与配置变更不变。
+     * 空串表示尚未分配（旧存档、旧模板读入时），由 {@code ShopSavedData.ensureEntryIds()} 补齐。
+     * 只在非空时写入存档键 {@code entryId}，未分配时存档内容与旧版一致；{@link #saveForView} 不下发它。
+     */
+    public String entryId = "";
+    /**
      * 「个人库存」或「每人永久限购」模式下**每个玩家已经买走的件数**（玩家 → 已买）。
      *
      * <p>个人库存时 {@link #stock} 表示「每个玩家各自的上限」，不再被购买直接扣减；
@@ -154,6 +160,9 @@ public final class MallItem {
         if (permanentLimit) {
             tag.putBoolean("permanentLimit", true);
         }
+        if (!EntryIds.isBlank(entryId)) {
+            tag.putString("entryId", entryId);
+        }
         // 个人库存：每个玩家买了多少（空表不写，全服库存模式下这一段永远是空的）
         if (!personalUsed.isEmpty()) {
             ListTag usedList = new ListTag();
@@ -211,6 +220,8 @@ public final class MallItem {
         item.stockMax = tag.contains("stockMax") ? tag.getInt("stockMax") : item.stock;
         item.sort = tag.getInt("sort");
         item.permanentLimit = tag.getBoolean("permanentLimit");
+        // 老存档没有 entryId：读成空串，留给 ShopSavedData.ensureEntryIds() 补齐。
+        item.entryId = tag.getString("entryId");
         // 个人库存的已买记录（老存档没有这一段 = 还没人买过）
         ListTag usedList = tag.getList("personalUsed", Tag.TAG_COMPOUND);
         for (int i = 0; i < usedList.size(); i++) {
