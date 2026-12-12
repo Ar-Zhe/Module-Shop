@@ -23,8 +23,13 @@ package cn.autoforged.module_shop.api;
  * 万一附属仍和新版本不兼容（例如它用了上面以外的类），商店会停用该附属页面并打开它的回退界面，不会崩溃。
  */
 public final class ApiVersion {
-    /** 当前 API 版本（语义化版本）。 */
-    public static final String API_VERSION = "1.7.0";
+    /**
+     * 当前 API 版本（语义化版本）。
+     *
+     * <p>1.7.0 的移植尚未完成（访问策略尚未在快照/购买终审里生效、客户端锁标与寻址未接入），
+     * 因此这里**暂不**声明 1.7.0，等第二批全部通过后一次性提升。
+     */
+    public static final String API_VERSION = "1.5.0";
     /** 主版本号：外部可用它做依赖检查。 */
     public static final int API_MAJOR = 1;
     /**
