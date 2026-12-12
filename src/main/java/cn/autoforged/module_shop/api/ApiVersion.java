@@ -26,10 +26,14 @@ public final class ApiVersion {
     /**
      * 当前 API 版本（语义化版本）。
      *
-     * <p>1.7.0 的移植尚未完成（访问策略尚未在快照/购买终审里生效、客户端锁标与寻址未接入），
-     * 因此这里**暂不**声明 1.7.0，等第二批全部通过后一次性提升。
+     * <p>1.7.0 已具备：商品目录 API + 稳定 {@code entryId}、访问策略（注册 + 快照锁标 + 购买终审 + 抽卡过滤）、
+     * 目录变化事件、管理员鉴权 API、{@code AdminExtensions} 扩展点、客户端锁标。
+     *
+     * <p>尚未与 1.21.1 对齐（不影响本版本声明的能力）：{@code ShopItemView.entryId}、
+     * 模板 {@code entry_id}、客户端 {@code serverIndex} 寻址（因此每日列表暂不剥离 HIDDEN）、
+     * 管理面板对 {@code AdminExtensions} 页面的渲染。
      */
-    public static final String API_VERSION = "1.5.0";
+    public static final String API_VERSION = "1.7.0";
     /** 主版本号：外部可用它做依赖检查。 */
     public static final int API_MAJOR = 1;
     /**
