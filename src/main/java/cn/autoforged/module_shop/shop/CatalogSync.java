@@ -1,6 +1,7 @@
 package cn.autoforged.module_shop.shop;
 
 import cn.autoforged.module_shop.Config;
+import cn.autoforged.module_shop.api.catalog.ShopScope;
 import cn.autoforged.module_shop.config.ShopTemplate;
 import cn.autoforged.module_shop.config.ShopTemplateStore;
 import cn.autoforged.module_shop.data.ConfiguredOffer;
@@ -48,8 +49,11 @@ public final class CatalogSync {
     private static final int CHECK_INTERVAL_TICKS = 100;
 
     private static int tickCounter;
-    /** 上次镜像时的商品域指纹（0 = 本次启动还没写过）。 */
-    private static long lastMirroredHash;
+    /** 上次检查时三个池各自的内容指纹（同时用于判断「哪个池变了」以发布目录事件）。 */
+    private static long lastShopHash;
+    private static long lastBuybackHash;
+    private static long lastMallHash;
+    private static long lastExchangeHash;
     /** 有目录事件主动通知过：绕过 5 秒周期，下一个 tick 立刻比对。 */
     private static volatile boolean forceCheck;
 
@@ -132,15 +136,44 @@ public final class CatalogSync {
             if (data == null) {
                 return;
             }
-            long hash = catalogHash(data);
-            if (hash == lastMirroredHash) {
+            long shop = hashOffers(data.shopPool);
+            long buyback = hashOffers(data.buybackPool);
+            long mall = hashMall(data.mallPool);
+            long exchange = hashExchange(data.exchangePool);
+            boolean shopChanged = shop != lastShopHash;
+            boolean buybackChanged = buyback != lastBuybackHash;
+            boolean mallChanged = mall != lastMallHash;
+            boolean exchangeChanged = exchange != lastExchangeHash;
+            if (!shopChanged && !buybackChanged && !mallChanged && !exchangeChanged) {
                 return;
             }
-            if (writeMirror(server)) {
-                lastMirroredHash = hash;
+            writeMirror(server);
+            // 目录事件：按池分别判断谁变了（内容指纹覆盖单件上架 / 批量导入 / 删除 / 改价 / 模板导入 / reload
+            // 等所有路径，不必在十几处埋点）。用 RELOADED 表达「整池可能有变化」，监听者按整池失效即可。
+            // 直接走 ApiEvents，避免再触发 CatalogEvents.markDirty 造成自我循环。
+            if (shopChanged) {
+                publishReloaded(ShopScope.DAILY_SHOP);
+            }
+            if (buybackChanged) {
+                publishReloaded(ShopScope.DAILY_BUYBACK);
+            }
+            if (mallChanged) {
+                publishReloaded(ShopScope.MALL);
             }
         } catch (Throwable error) {
             LOG.warn("[module-shop] 跨存档商品配置检查异常：{}", error.toString(), error);
+        }
+    }
+
+    /** 发布「整池变化」目录事件（不经 {@link CatalogEvents}，避免 markDirty 自我循环）。 */
+    private static void publishReloaded(ShopScope scope) {
+        try {
+            cn.autoforged.module_shop.api.event.ApiEvents.post(
+                    new cn.autoforged.module_shop.api.event.ShopCatalogChangedEvent(
+                            scope, cn.autoforged.module_shop.api.event.ShopCatalogChangedEvent.Kind.RELOADED,
+                            java.util.List.of()));
+        } catch (Throwable error) {
+            LOG.warn("[module-shop] 发布目录变化事件失败（{}）：{}", scope, error.toString());
         }
     }
 
@@ -165,7 +198,7 @@ public final class CatalogSync {
                 LOG.warn("[module-shop] 跨存档商品配置写入失败（{}）：{}", error, file);
                 return false;
             }
-            lastMirroredHash = catalogHash(data);
+            rememberHashes(data);
             LOG.debug("[module-shop] 已同步商品配置到 {}", file);
             return true;
         } catch (Throwable error) {
@@ -174,14 +207,22 @@ public final class CatalogSync {
         }
     }
 
+    /** 把三个池的当前指纹记下来（写盘/恢复后调用，避免自己触发自己）。 */
+    private static void rememberHashes(ShopSavedData data) {
+        lastShopHash = hashOffers(data.shopPool);
+        lastBuybackHash = hashOffers(data.buybackPool);
+        lastMallHash = hashMall(data.mallPool);
+        lastExchangeHash = hashExchange(data.exchangePool);
+    }
+
     /**
-     * 商品域内容指纹。**刻意不含库存**（stock / stockMax）：
+     * 商品池内容指纹。**刻意不含库存**（stock / stockMax）：
      * 玩家每次购买都会改库存，含进去就会每 5 秒写一次盘；库存本来就该跟存档走。
      */
-    private static long catalogHash(ShopSavedData data) {
+    private static long hashOffers(java.util.List<ConfiguredOffer> pool) {
         long h = 1125899906842597L;
-        h = 31L * h + data.shopPool.size();
-        for (ConfiguredOffer offer : data.shopPool) {
+        h = 31L * h + pool.size();
+        for (ConfiguredOffer offer : pool) {
             if (offer == null) {
                 continue;
             }
@@ -192,20 +233,13 @@ public final class CatalogSync {
             h = 31L * h + offer.amount;
             h = 31L * h + (offer.rarity == null ? 0 : offer.rarity.ordinal());
         }
-        h = 31L * h + data.buybackPool.size();
-        for (ConfiguredOffer offer : data.buybackPool) {
-            if (offer == null) {
-                continue;
-            }
-            h = 31L * h + System.identityHashCode(offer.stack);
-            h = 31L * h + offer.stack.getCount();
-            h = 31L * h + offer.price;
-            h = 31L * h + (offer.priceSpec == null ? 0 : offer.priceSpec.hashCode());
-            h = 31L * h + offer.amount;
-            h = 31L * h + (offer.rarity == null ? 0 : offer.rarity.ordinal());
-        }
-        h = 31L * h + data.mallPool.size();
-        for (MallItem item : data.mallPool) {
+        return h == 0L ? 1L : h;
+    }
+
+    private static long hashMall(java.util.List<MallItem> pool) {
+        long h = 1125899906842597L;
+        h = 31L * h + pool.size();
+        for (MallItem item : pool) {
             if (item == null) {
                 continue;
             }
@@ -217,8 +251,13 @@ public final class CatalogSync {
             h = 31L * h + (item.rarity == null ? 0 : item.rarity.ordinal());
             h = 31L * h + (item.permanentLimit ? 1L : 0L);
         }
-        h = 31L * h + data.exchangePool.size();
-        for (ExchangeEntry entry : data.exchangePool) {
+        return h == 0L ? 1L : h;
+    }
+
+    private static long hashExchange(java.util.List<ExchangeEntry> pool) {
+        long h = 1125899906842597L;
+        h = 31L * h + pool.size();
+        for (ExchangeEntry entry : pool) {
             if (entry == null) {
                 continue;
             }
@@ -298,7 +337,7 @@ public final class CatalogSync {
             TemplateService.ApplyDetailedResult applied = TemplateService.applyDetailed(
                     read.template(), data, TemplateService.Mode.REPLACE, server.registryAccess(), sections);
             data.setDirty();
-            lastMirroredHash = catalogHash(data);
+            rememberHashes(data);
             LOG.info("[module-shop] 已{}商品配置：{}", reason, applied.result().summary());
             // 在线玩家手里的货架数据已经过期，合并成一次静默重推。
             ShopManager.broadcastSnapshots(server);
