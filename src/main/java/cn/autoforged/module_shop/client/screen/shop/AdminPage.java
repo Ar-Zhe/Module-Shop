@@ -82,6 +82,70 @@ public final class AdminPage implements ShopPage {
 
     private boolean menuOpen;
 
+    // ---- 附属管理扩展页（AdminExtensions.registerAdminPage 注册的内嵌页）----
+    /** 当前模块对应的内嵌页适配器（null = 当前模块是内置模块）。 */
+    private AddonPageAdapter embeddedAdapter;
+    /** 适配器对应的模块 id（避免每帧重复查找/重建，保住页面内部状态）。 */
+    private String embeddedMode = "";
+    /** 内嵌页顶部留给「模块下拉」的高度。 */
+    private static final float EXT_TOP_H = 18.0F;
+
+    /** 「选择模块」下拉的完整列表：内置模块 + 附属注册的内嵌管理页（id 去重，内置优先）。 */
+    private static java.util.List<String> moduleIds(ShopHost host) {
+        java.util.List<String> builtin = host.adminModules();
+        java.util.List<String> ids = new java.util.ArrayList<>(builtin.size() + 4);
+        ids.addAll(builtin);
+        for (cn.autoforged.module_shop.api.client.AdminExtensions.PageEntry entry
+                : cn.autoforged.module_shop.api.client.AdminExtensions.pages()) {
+            if (!ids.contains(entry.id())) {
+                ids.add(entry.id());
+            }
+        }
+        return ids;
+    }
+
+    /** 模块显示名：附属内嵌页用注册的名称，内置模块沿用商店自己的翻译。 */
+    private static String adminModuleName(ShopHost host, String id) {
+        String label = cn.autoforged.module_shop.api.client.AdminExtensions.pageLabel(id);
+        return label == null ? host.moduleName(id).getString() : label;
+    }
+
+    /** 当前模块若是附属内嵌页，返回（必要时创建并 init）适配器；否则返回 null。 */
+    private AddonPageAdapter embeddedAdapter(ShopHost host, String mode) {
+        if (mode != null && mode.equals(embeddedMode)) {
+            return embeddedAdapter;
+        }
+        embeddedMode = mode;
+        embeddedAdapter = null;
+        if (mode == null) {
+            return null;
+        }
+        cn.autoforged.module_shop.api.client.AdminExtensions.PageEntry entry =
+                cn.autoforged.module_shop.api.client.AdminExtensions.findPage(mode);
+        if (entry == null) {
+            return null;
+        }
+        try {
+            cn.autoforged.module_shop.api.client.AddonPage page = entry.create();
+            if (page == null) {
+                return null;
+            }
+            AddonPageAdapter adapter = new AddonPageAdapter("admin_page_" + mode, page, null);
+            adapter.init(host);
+            embeddedAdapter = adapter;
+            return adapter;
+        } catch (Throwable error) {
+            org.slf4j.LoggerFactory.getLogger("module_shop")
+                    .warn("[module_shop] 附属管理页 {} 初始化失败，退回内置模块：{}", mode, error.toString());
+            return null;
+        }
+    }
+
+    /** 模块下拉里的 id 列表（内置 + 附属内嵌页）。 */
+    private static java.util.List<String> modules(ShopHost host) {
+        return moduleIds(host);
+    }
+
     // 本帧几何
     private float menuX, menuY, menuW, menuH;
     private float listX, listY, listW;
@@ -123,6 +187,23 @@ public final class AdminPage implements ShopPage {
     public void render(Canvas canvas, PageFrame f) {
         ShopHost host = f.host();
         String mode = host.adminMode();
+        // 附属管理扩展页：整块内容区交给附属渲染，顶部只保留「模块下拉」以便切回内置模块。
+        AddonPageAdapter embedded = embeddedAdapter(host, mode);
+        if (embedded != null) {
+            float topH = EXT_TOP_H;
+            embedded.render(canvas, new PageFrame(host, f.x(), f.y() + topH, f.w(),
+                    Math.max(24.0F, f.h() - topH), f.mouseX(), f.mouseY(), f.dtMs()));
+            float ddW = Math.max(70.0F, Text.width(Component.translatable("gui.module_shop.admin_select_module")
+                    .getString(), AtomUi.REGULAR, Text.SMALL) + 24.0F);
+            moduleBtn.kind(menuOpen ? Button.Kind.ACCENT : Button.Kind.NORMAL)
+                    .onClick(() -> menuOpen = !menuOpen)
+                    .bounds(f.x() + 4.0F, f.y() + 2.0F, ddW, 14.0F);
+            moduleBtn.render(canvas, f.mouseX(), f.mouseY(), f.dtMs());
+            if (menuOpen) {
+                renderMenu(canvas, f, f.x() + 4.0F, f.y() + 18.0F, mode);
+            }
+            return;
+        }
         if (!mode.equals(offersMode)) {
             offersMode = mode;
             OFFERS.scrollToTop();
@@ -626,10 +707,10 @@ public final class AdminPage implements ShopPage {
     }
 
     private void renderMenu(Canvas canvas, PageFrame f, float x, float y, String mode) {
-        List<String> modules = f.host().adminModules();
+        List<String> modules = modules(f.host());
         float w = moduleBtn.width();
         for (String id : modules) {
-            w = Math.max(w, Text.width(f.host().moduleName(id).getString(), AtomUi.REGULAR, Text.SMALL) + 30.0F);
+            w = Math.max(w, Text.width(adminModuleName(f.host(), id), AtomUi.REGULAR, Text.SMALL) + 30.0F);
         }
         menuX = x;
         menuY = y;
@@ -648,7 +729,7 @@ public final class AdminPage implements ShopPage {
                 Draw.fill(canvas, x + 2.0F, ry, menuW - 4.0F, MENU_ROW, 2.0F,
                         current ? IOStyle.BLUE_TINT : IOStyle.ROW_HOVER);
             }
-            Text.drawLine(canvas, f.host().moduleName(id).getString(), AtomUi.REGULAR, Text.SMALL,
+            Text.drawLine(canvas, adminModuleName(f.host(), id), AtomUi.REGULAR, Text.SMALL,
                     current ? IOStyle.TEXT : IOStyle.TEXT_2, x + 8.0F, ry + MENU_ROW / 2.0F, menuW - 24.0F,
                     Text.Align.LEFT);
             if (current) {
@@ -677,11 +758,17 @@ public final class AdminPage implements ShopPage {
     @Override
     public boolean mouseClicked(PageFrame f, double mx, double my, int button) {
         ShopHost host = f.host();
+        // 附属管理扩展页：顶栏以下的点击交给附属页面；顶栏（模块下拉/菜单）仍走内置逻辑。
+        AddonPageAdapter embedded = embeddedAdapter(host, host.adminMode());
+        if (embedded != null && !menuOpen && my >= f.y() + EXT_TOP_H) {
+            return embedded.mouseClicked(new PageFrame(host, f.x(), f.y() + EXT_TOP_H, f.w(),
+                    Math.max(24.0F, f.h() - EXT_TOP_H), f.mouseX(), f.mouseY(), f.dtMs()), mx, my, button);
+        }
         // 下拉展开：点选项切换模块，点别处只收起
         if (menuOpen) {
             if (button == 0 && mx >= menuX && mx < menuX + menuW && my >= menuY + 2.0F && my < menuY + menuH - 2.0F) {
                 int row = (int) ((my - menuY - 2.0F) / MENU_ROW);
-                List<String> modules = host.adminModules();
+                List<String> modules = modules(host);
                 if (row >= 0 && row < modules.size()) {
                     ClickSound.play();
                     CompoundTag pick = new CompoundTag();
