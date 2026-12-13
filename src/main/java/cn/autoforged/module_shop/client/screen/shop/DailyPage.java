@@ -49,6 +49,14 @@ public final class DailyPage implements ShopPage {
         return Component.translatable(key, args).getString();
     }
 
+    /** 锁定条目的悬浮提示：优先用服务端下发的原因，缺失/解析失败时回退通用文案。 */
+    private static Component lockTip(String lockReasonJson) {
+        Component parsed = cn.autoforged.module_shop.shop.AccessFilters.parseLockReason(lockReasonJson, null);
+        return parsed != null ? parsed
+                : Component.translatableWithFallback("gui.module_shop.v2.locked_reason",
+                        "你还不满足这件商品的解锁条件");
+    }
+
     @Override
     public void init(ShopHost host) {
         search = new SkiaTextField(host.screen(), host.font(), 48)
@@ -215,6 +223,10 @@ public final class DailyPage implements ShopPage {
             }
             int left = e.remaining();
             f.host().items().add(e.stack, cols[0][0], ry + (V2.ROW - V2.ICON) / 2, V2.ICON, true);
+            // 访问策略：锁定条目悬浮显示原因（与购物城/1.21.1 一致）。
+            if (e.accessLocked && hover > 0.5F) {
+                f.host().textTooltip(lockTip(e.lockReason));
+            }
             // 访问策略：LOCKED 条目名称变红并标注「未解锁」（购买仍由服务端终审拦截）。
             String dailyName = cn.autoforged.module_shop.client.ui.ItemNames.display(e.stack);
             if (e.accessLocked) {

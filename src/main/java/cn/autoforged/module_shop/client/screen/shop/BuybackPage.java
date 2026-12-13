@@ -61,6 +61,14 @@ public final class BuybackPage implements ShopPage {
         return Component.translatable(key, args).getString();
     }
 
+    /** 锁定条目的悬浮提示：优先用服务端下发的原因，缺失/解析失败时回退通用文案。 */
+    private static Component lockTip(String lockReasonJson) {
+        Component parsed = cn.autoforged.module_shop.shop.AccessFilters.parseLockReason(lockReasonJson, null);
+        return parsed != null ? parsed
+                : Component.translatableWithFallback("gui.module_shop.v2.locked_reason",
+                        "你还不满足这件商品的解锁条件");
+    }
+
     @Override
     public void init(ShopHost host) {
         search = new SkiaTextField(host.screen(), host.font(), 48)
@@ -266,6 +274,10 @@ public final class BuybackPage implements ShopPage {
             int have = countInBag(e.stack);
             int sell = sellable(e);
             boolean full = e.remaining() <= 0;
+            // 访问策略：锁定条目悬浮显示原因（与购物城/1.21.1 一致）。
+            if (e.accessLocked && hover > 0.5F) {
+                f.host().textTooltip(lockTip(e.lockReason));
+            }
             Draw.fill(cv, cols[0][0] - 5, ry + 3, 1.5F, V2.ROW - 6, 0.75F, IOStyle.rarity(e.rarity));
             f.host().items().add(e.stack, cols[0][0], ry + (V2.ROW - V2.ICON) / 2, V2.ICON, true);
             float nx = cols[1][0];
