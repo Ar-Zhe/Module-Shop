@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.util.EnumSet;
 import net.minecraft.server.MinecraftServer;
 import net.minecraftforge.fml.loading.FMLPaths;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -62,13 +63,100 @@ public final class CatalogSync {
 
     // ------------------------------------------------------------------ 路径
 
-    /** 镜像文件路径；拿不到配置目录时返回 {@code null}。 */
+    /** 记录「主配置」文件名的小文件（只存一个文件名，避免和模板内容耦合）。 */
+    private static final String PRIMARY_FILE = "primary.json";
+    /** 主配置文件名缓存（null = 未指定，走默认镜像文件）。 */
+    private static volatile String primaryName;
+    private static volatile boolean primaryLoaded;
+
+    /** 当前指定的主配置文件名；未指定时返回 {@code null}。 */
+    public static String primary() {
+        if (!primaryLoaded) {
+            synchronized (CatalogSync.class) {
+                if (!primaryLoaded) {
+                    primaryName = readPrimary();
+                    primaryLoaded = true;
+                }
+            }
+        }
+        return primaryName;
+    }
+
+    /**
+     * 指定「主配置」文件（只保留一个）。传 {@code null} 或空串表示取消。
+     *
+     * <p>指定后所有目录改动会镜像写入该文件（而不是默认的 {@code catalog_sync.mshop}），
+     * 同时该文件成为新世界/换存档时的首选恢复来源——即整合包作者打星的那份配置。
+     */
+    public static void setPrimary(@Nullable String fileName) {
+        String cleaned = fileName == null ? "" : fileName.trim();
+        synchronized (CatalogSync.class) {
+            primaryName = cleaned.isEmpty() ? null : cleaned;
+            primaryLoaded = true;
+            writePrimary(primaryName);
+            lastShopHash = 0L;
+            lastBuybackHash = 0L;
+            lastMallHash = 0L;
+            lastExchangeHash = 0L;
+            forceCheck = true;
+        }
+    }
+
+    private static Path primaryPath() {
+        Path configDir = configDirOrNull();
+        return configDir == null ? null : ShopTemplateStore.dir(configDir).resolve(PRIMARY_FILE);
+    }
+
+    @Nullable
+    private static String readPrimary() {
+        Path file = primaryPath();
+        if (file == null || !Files.isRegularFile(file)) {
+            return null;
+        }
+        try {
+            String raw = Files.readString(file, java.nio.charset.StandardCharsets.UTF_8);
+            var parsed = com.google.gson.JsonParser.parseString(raw);
+            if (!parsed.isJsonObject()) {
+                return null;
+            }
+            String name = parsed.getAsJsonObject().has("file")
+                    ? parsed.getAsJsonObject().get("file").getAsString() : "";
+            return name == null || name.isBlank() ? null : name.trim();
+        } catch (Throwable error) {
+            return null;
+        }
+    }
+
+    private static void writePrimary(@Nullable String name) {
+        Path file = primaryPath();
+        if (file == null) {
+            return;
+        }
+        try {
+            Files.createDirectories(file.getParent());
+            var root = new com.google.gson.JsonObject();
+            if (name == null) {
+                root.addProperty("file", "");
+            } else {
+                root.addProperty("file", name);
+            }
+            Files.writeString(file, root.toString(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Throwable error) {
+            // 写失败只影响下次启动的恢复来源，不影响当前存档，记日志即可。
+            org.slf4j.LoggerFactory.getLogger("module_shop")
+                    .warn("[module_shop] 主配置标记写入失败：{}", error.toString());
+        }
+    }
+
+    /** 镜像文件路径；指定了主配置时指向它，否则用默认镜像文件。拿不到配置目录时返回 {@code null}。 */
     public static Path mirrorPath() {
         Path configDir = configDirOrNull();
         if (configDir == null) {
             return null;
         }
-        return ShopTemplateStore.dir(configDir).resolve(FILE_NAME);
+        String primary = primary();
+        String name = primary != null ? primary : FILE_NAME;
+        return ShopTemplateStore.dir(configDir).resolve(name);
     }
 
     private static Path configDirOrNull() {
