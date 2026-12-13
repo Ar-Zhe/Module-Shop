@@ -414,11 +414,13 @@ public class ConfigManagerScreen extends SkiaDialog {
                 boolean primary = this.primaryName != null && this.primaryName.equals(entry.fileName());
                 center(canvas, primary ? "\u2605" : "\u2606", starX, cy, 14.0F,
                         primary ? IOStyle.ORANGE : IOStyle.TEXT_3);
-                hit(starX, ry, 14.0F, rowH, () -> onPrimaryClick(entry), null);
 
                 float rowHitW = entry.server() ? (rw - 48.0F) : rw;
                 hit(rx, ry, rowHitW, rowH, () -> onEntryClick(entry),
                         entry.server() ? () -> onDownloadServerEntry(entry) : null);
+                // 星的点击区必须**最后**注册：hit() 的命中规则是后注册者优先，
+                // 否则会被整行的预览点击区吃掉（点星直接进配置内容界面）。
+                hit(starX, ry, 16.0F, rowH, () -> onPrimaryClick(entry), null);
             }
             endList(canvas);
         }
