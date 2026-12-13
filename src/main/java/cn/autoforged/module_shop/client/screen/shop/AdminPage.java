@@ -211,10 +211,19 @@ public final class AdminPage implements ShopPage {
         return embeddedAdapter;
     }
 
-    /** 内嵌页占用的内容区：下拉行以下到状态栏以上。 */
+    /**
+     * 内嵌页向下多给的高度。
+     *
+     * <p>取值 = 状态栏高度（{@link PageFrame#BAR_H}），让面板底边正好与框架底边对齐：
+     * 既不再白丢状态栏上方那 20px，也不会压到商店底部状态栏上的文字。
+     * 想要更多行就往上加，但超过 {@code BAR_H} 就会盖住状态栏。
+     */
+    private static final float EXT_BOTTOM_EXTRA = PageFrame.BAR_H;
+
+    /** 内嵌页占用的内容区：下拉行以下到状态栏以上（可再向下多占 {@link #EXT_BOTTOM_EXTRA}）。 */
     private static PageFrame embeddedFrame(PageFrame f) {
         float top = f.y() + 20.0F;
-        float height = Math.max(40.0F, f.barTop() - top - 2.0F);
+        float height = Math.max(40.0F, f.barTop() - top - 2.0F + EXT_BOTTOM_EXTRA);
         return new PageFrame(f.host(), f.x() + 2.0F, top, f.w() - 4.0F, height, f.mouseX(), f.mouseY(), f.dtMs());
     }
 
