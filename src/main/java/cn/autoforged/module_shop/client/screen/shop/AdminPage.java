@@ -852,6 +852,12 @@ public final class AdminPage implements ShopPage {
 
     @Override
     public boolean mouseReleased(PageFrame f, double mx, double my, int button) {
+        // 附属管理扩展页：把释放事件也转发过去（很多附属的「二次确认」按钮在 release 时才提交）。
+        AddonPageAdapter embedded = embeddedAdapter(f.host(), f.host().adminMode());
+        if (embedded != null) {
+            embedded.mouseReleased(new PageFrame(f.host(), f.x(), f.y() + EXT_TOP_H, f.w(),
+                    Math.max(24.0F, f.h() - EXT_TOP_H), f.mouseX(), f.mouseY(), f.dtMs()), mx, my, button);
+        }
         boolean handled = OFFERS.releaseBar() | DEMAND_TABLE.releaseBar();
         if (search != null) {
             handled |= search.mouseReleased(mx, my, button);
@@ -864,6 +870,12 @@ public final class AdminPage implements ShopPage {
 
     @Override
     public boolean mouseDragged(PageFrame f, double mx, double my, int button, double dx, double dy) {
+        // 附属管理扩展页：拖动事件同样转发（滚动条 / 滑块）。
+        AddonPageAdapter embedded = embeddedAdapter(f.host(), f.host().adminMode());
+        if (embedded != null && embedded.mouseDragged(new PageFrame(f.host(), f.x(), f.y() + EXT_TOP_H, f.w(),
+                Math.max(24.0F, f.h() - EXT_TOP_H), f.mouseX(), f.mouseY(), f.dtMs()), mx, my, button, dx, dy)) {
+            return true;
+        }
         if (search != null && search.mouseDragged(mx, my, button, dx, dy)) {
             return true;
         }

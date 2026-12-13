@@ -365,10 +365,13 @@ public final class MallPage implements ShopPage {
             CardGrid.star(cv, starCx, starCy, starHover ? 3.8F : 3.2F, fav, fav ? IOStyle.ORANGE : (starHover ? IOStyle.TEXT : IOStyle.TEXT_3));
             GRID.hitZone(card, "star", cx + 1, cy + 1, 13, 13);
 
-            String stockStr = sold
-                    ? (v.permanentLimit ? tr("gui.module_shop.mall.permanent_sold_out") : tr("gui.module_shop.v2.sold_out"))
-                    : (v.unlimited() ? "∞" : (v.permanentLimit ? tr("gui.module_shop.mall.permanent_short", V2.money(v.stock)) : V2.money(v.stock)));
-            V2.text(cv, stockStr, V2.FS_XS, sold ? IOStyle.RED : IOStyle.TEXT_3,
+            String stockStr = v.accessLocked
+                    ? tr("gui.module_shop.v2.locked")
+                    : (sold
+                            ? (v.permanentLimit ? tr("gui.module_shop.mall.permanent_sold_out") : tr("gui.module_shop.v2.sold_out"))
+                            : (v.unlimited() ? "∞" : (v.permanentLimit ? tr("gui.module_shop.mall.permanent_short", V2.money(v.stock)) : V2.money(v.stock))));
+            V2.text(cv, stockStr, V2.FS_XS,
+                    v.accessLocked ? IOStyle.RED : (sold ? IOStyle.RED : IOStyle.TEXT_3),
                     cx + 15.0F, cy + 7.0F, cw - 19.0F, Text.Align.RIGHT);
 
             float iconSize = 16.0F;
