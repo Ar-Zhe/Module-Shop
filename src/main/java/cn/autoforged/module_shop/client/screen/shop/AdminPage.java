@@ -89,6 +89,18 @@ public final class AdminPage implements ShopPage {
     private String embeddedMode = "";
     /** 内嵌页顶部留给「模块下拉」的高度。 */
     private static final float EXT_TOP_H = 18.0F;
+    /**
+     * 内嵌页向下额外索取的高度：**必须是 0**。
+     *
+     * <p>页框架来自 {@code ShopScreen.pageFrame()}：
+     * {@code contentY() = top() + TOP_BAR_H + 2}、{@code contentH() = PANEL_H - TOP_BAR_H - 8}，
+     * 因此 {@code f.y() + f.h()} 正好落在面板下沿往上 6px——**框架底边就是可视区的底边**。
+     *
+     * <p>教训：之前这里试过 {@code +PageFrame.BAR_H}、{@code +96}，想让附属页的底部按钮"再往下些"，
+     * 结果直接把内容推到了面板外面。附属页偏上是它**自己内部**的间距问题，
+     * 只能在附属的布局里改，不能靠拉高宿主框架来掩盖。
+     */
+    private static final float EXT_BOTTOM_EXTRA = 0.0F;
 
     /** 「选择模块」下拉的完整列表：内置模块 + 附属注册的内嵌管理页（id 去重，内置优先）。 */
     private static java.util.List<String> moduleIds(ShopHost host) {
@@ -191,8 +203,10 @@ public final class AdminPage implements ShopPage {
         AddonPageAdapter embedded = embeddedAdapter(host, mode);
         if (embedded != null) {
             float topH = EXT_TOP_H;
+            // 高度必须与 mouseClicked/mouseReleased/mouseDragged/mouseScrolled 里的算法完全一致，
+            // 否则会出现「画在这里、点在那里」的错位。
             embedded.render(canvas, new PageFrame(host, f.x(), f.y() + topH, f.w(),
-                    Math.max(24.0F, f.h() - topH), f.mouseX(), f.mouseY(), f.dtMs()));
+                    Math.max(24.0F, f.h() - topH + EXT_BOTTOM_EXTRA), f.mouseX(), f.mouseY(), f.dtMs()));
             float ddW = Math.max(70.0F, Text.width(Component.translatable("gui.module_shop.admin_select_module")
                     .getString(), AtomUi.REGULAR, Text.SMALL) + 24.0F);
             moduleBtn.kind(menuOpen ? Button.Kind.ACCENT : Button.Kind.NORMAL)
@@ -762,7 +776,7 @@ public final class AdminPage implements ShopPage {
         AddonPageAdapter embedded = embeddedAdapter(host, host.adminMode());
         if (embedded != null && !menuOpen && my >= f.y() + EXT_TOP_H) {
             return embedded.mouseClicked(new PageFrame(host, f.x(), f.y() + EXT_TOP_H, f.w(),
-                    Math.max(24.0F, f.h() - EXT_TOP_H), f.mouseX(), f.mouseY(), f.dtMs()), mx, my, button);
+                    Math.max(24.0F, f.h() - EXT_TOP_H + EXT_BOTTOM_EXTRA), f.mouseX(), f.mouseY(), f.dtMs()), mx, my, button);
         }
         // 下拉展开：点选项切换模块，点别处只收起
         if (menuOpen) {
@@ -856,7 +870,7 @@ public final class AdminPage implements ShopPage {
         AddonPageAdapter embedded = embeddedAdapter(f.host(), f.host().adminMode());
         if (embedded != null) {
             embedded.mouseReleased(new PageFrame(f.host(), f.x(), f.y() + EXT_TOP_H, f.w(),
-                    Math.max(24.0F, f.h() - EXT_TOP_H), f.mouseX(), f.mouseY(), f.dtMs()), mx, my, button);
+                    Math.max(24.0F, f.h() - EXT_TOP_H + EXT_BOTTOM_EXTRA), f.mouseX(), f.mouseY(), f.dtMs()), mx, my, button);
         }
         boolean handled = OFFERS.releaseBar() | DEMAND_TABLE.releaseBar();
         if (search != null) {
@@ -873,7 +887,7 @@ public final class AdminPage implements ShopPage {
         // 附属管理扩展页：拖动事件同样转发（滚动条 / 滑块）。
         AddonPageAdapter embedded = embeddedAdapter(f.host(), f.host().adminMode());
         if (embedded != null && embedded.mouseDragged(new PageFrame(f.host(), f.x(), f.y() + EXT_TOP_H, f.w(),
-                Math.max(24.0F, f.h() - EXT_TOP_H), f.mouseX(), f.mouseY(), f.dtMs()), mx, my, button, dx, dy)) {
+                Math.max(24.0F, f.h() - EXT_TOP_H + EXT_BOTTOM_EXTRA), f.mouseX(), f.mouseY(), f.dtMs()), mx, my, button, dx, dy)) {
             return true;
         }
         if (search != null && search.mouseDragged(mx, my, button, dx, dy)) {
@@ -894,7 +908,7 @@ public final class AdminPage implements ShopPage {
         AddonPageAdapter embedded = embeddedAdapter(f.host(), f.host().adminMode());
         if (embedded != null) {
             return embedded.mouseScrolled(new PageFrame(f.host(), f.x(), f.y() + EXT_TOP_H, f.w(),
-                    Math.max(24.0F, f.h() - EXT_TOP_H), f.mouseX(), f.mouseY(), f.dtMs()), mx, my, scrollY);
+                    Math.max(24.0F, f.h() - EXT_TOP_H + EXT_BOTTOM_EXTRA), f.mouseX(), f.mouseY(), f.dtMs()), mx, my, scrollY);
         }
         boolean page = net.minecraft.client.gui.screens.Screen.hasShiftDown();
         if ("demand".equals(f.host().adminMode()) && !filteredDemands.isEmpty()) {
