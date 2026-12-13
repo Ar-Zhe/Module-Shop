@@ -53,13 +53,93 @@ public final class CatalogSync {
 
     // ------------------------------------------------------------------ 路径
 
-    /** 镜像文件路径；拿不到配置目录时返回 {@code null}。 */
+    /**
+     * 镜像文件路径；指定了主配置时指向它，否则用默认镜像文件。
+     *
+     * <p>主配置（配置管理里的打星）记在 {@code config/moduleshop/primary.json}，
+     * 全局唯一：打星后所有目录改动都镜像写入那一份，新世界/换存档也以它为恢复来源。
+     */
     public static Path mirrorPath() {
         Path configDir = configDirOrNull();
         if (configDir == null) {
             return null;
         }
-        return ShopTemplateStore.dir(configDir).resolve(FILE_NAME);
+        String primary = primary();
+        return ShopTemplateStore.dir(configDir).resolve(primary != null ? primary : FILE_NAME);
+    }
+
+    /** 记录「主配置」文件名的小文件（只存一个文件名，避免和模板内容耦合）。 */
+    private static final String PRIMARY_FILE = "primary.json";
+    /** 主配置文件名缓存（null = 未指定，走默认镜像文件）。 */
+    private static volatile String primaryName;
+    private static volatile boolean primaryLoaded;
+
+    /** 当前指定的主配置文件名；未指定时返回 {@code null}。 */
+    public static String primary() {
+        if (!primaryLoaded) {
+            synchronized (CatalogSync.class) {
+                if (!primaryLoaded) {
+                    primaryName = readPrimary();
+                    primaryLoaded = true;
+                }
+            }
+        }
+        return primaryName;
+    }
+
+    /**
+     * 指定「主配置」文件（全局唯一）。传 {@code null} 或空串表示取消。
+     *
+     * <p>语义：整合包以这份配置为主——所有目录改动镜像写入它，新世界/换存档也以它为恢复来源。
+     */
+    public static void setPrimary(String fileName) {
+        String cleaned = fileName == null ? "" : fileName.trim();
+        synchronized (CatalogSync.class) {
+            primaryName = cleaned.isEmpty() ? null : cleaned;
+            primaryLoaded = true;
+            writePrimary(primaryName);
+            // 立刻重写一次镜像：切主配置后，目标文件应当马上就是当前状态。
+            dirty = true;
+        }
+    }
+
+    private static Path primaryPath() {
+        Path configDir = configDirOrNull();
+        return configDir == null ? null : ShopTemplateStore.dir(configDir).resolve(PRIMARY_FILE);
+    }
+
+    private static String readPrimary() {
+        Path file = primaryPath();
+        if (file == null || !Files.isRegularFile(file)) {
+            return null;
+        }
+        try {
+            String raw = Files.readString(file, java.nio.charset.StandardCharsets.UTF_8);
+            var parsed = com.google.gson.JsonParser.parseString(raw);
+            if (!parsed.isJsonObject() || !parsed.getAsJsonObject().has("file")) {
+                return null;
+            }
+            String name = parsed.getAsJsonObject().get("file").getAsString();
+            return name == null || name.isBlank() ? null : name.trim();
+        } catch (Throwable error) {
+            return null;
+        }
+    }
+
+    private static void writePrimary(String name) {
+        Path file = primaryPath();
+        if (file == null) {
+            return;
+        }
+        try {
+            Files.createDirectories(file.getParent());
+            var root = new com.google.gson.JsonObject();
+            root.addProperty("file", name == null ? "" : name);
+            Files.writeString(file, root.toString(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Throwable error) {
+            // 写失败只影响下次启动的恢复来源，不影响当前存档，记日志即可。
+            LOG.warn("[module_shop] 主配置标记写入失败：{}", error.toString());
+        }
     }
 
     private static Path configDirOrNull() {

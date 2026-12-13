@@ -2410,6 +2410,15 @@ public final class ShopManager {
             case "cfg_open" -> cfgOpenUi(player);
             // 跨存档商品配置：把全局镜像（上一次配置好的商品池）一键导入当前存档。
             case "admin_sync_import" -> catalogSyncImport(player);
+            // 配置管理：给某份配置打星（主配置，全局唯一）。打星后所有目录改动都镜像写入它，
+            // 新世界/换存档时也以它为恢复来源——即整合包作者"锁定这一份"的语义。
+            case "cfg_set_primary" -> {
+                String primaryFile = tag.getString("file");
+                CatalogSync.setPrimary(primaryFile);
+                String shown = primaryFile == null || primaryFile.isBlank()
+                        ? "默认镜像文件" : primaryFile;
+                player.sendSystemMessage(Component.literal("§a[模块商店] 主配置已设为：" + shown));
+            }
             // 编辑布局里右键余额 → 改货币名称（空 = 恢复配置默认）
             case "admin_currency_set" -> adminCurrencySet(player, tag);
             // 商店设置 → 摊位：自动下架时间（永久 / 游戏时间 / 现实时间）

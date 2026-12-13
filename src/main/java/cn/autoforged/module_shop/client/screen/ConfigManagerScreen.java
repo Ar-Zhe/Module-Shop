@@ -194,6 +194,34 @@ public class ConfigManagerScreen extends SkiaDialog {
         this.fallbackScroll = Math.max(0, Math.min(this.fallbackScroll, maxFallback));
     }
 
+    /** 当前「主配置」文件名（打星的那份；null = 未指定）。打开界面时从磁盘读一次。 */
+    private String primaryName = cn.autoforged.module_shop.shop.CatalogSync.primary();
+
+    /**
+     * 打星 / 取消打星：全局唯一主配置。
+     *
+     * <p>语义：整合包以这份配置为主——所有目录改动都镜像写入它，新世界/换存档也以它为恢复来源。
+     * 再点一次同一颗星即取消（回到默认镜像文件）。
+     */
+    private void onPrimaryClick(ConfigEntry entry) {
+        String file = entry.fileName();
+        if (file == null || file.isBlank()) {
+            return;
+        }
+        boolean same = file.equals(this.primaryName);
+        ClientAdminAuth.guard(() -> {
+            CompoundTag tag = new CompoundTag();
+            tag.putString("action", "cfg_set_primary");
+            tag.putString("file", same ? "" : file);
+            ServerboundShopActionPayload.send(tag);
+        });
+        this.primaryName = same ? null : file;
+        this.statusColor = IOStyle.ORANGE;
+        this.statusText = same
+                ? Component.translatableWithFallback("gui.module_shop.cfg.primary_cleared", "已取消主配置").getString()
+                : Component.translatableWithFallback("gui.module_shop.cfg.primary_set", "主配置：%s", file).getString();
+    }
+
     private void onEntryClick(ConfigEntry entry) {
         if (ClientTemplateIO.hasActiveTransfer()) {
             this.statusColor = IOStyle.ORANGE;
@@ -381,9 +409,18 @@ public class ConfigManagerScreen extends SkiaDialog {
                 float nameMaxW = Math.max(40.0F, (rx + rw - rightReserve - metaW - 6.0F) - cursorX);
                 text(canvas, titleName, cursorX, cy, nameMaxW + 0.5F, IOStyle.TEXT);
 
+                // 打星：全局唯一「主配置」。打星后所有目录改动都镜像写入它，新世界也以它为准。
+                float starX = rx + rw - rightReserve - metaW - 20.0F;
+                boolean primary = this.primaryName != null && this.primaryName.equals(entry.fileName());
+                center(canvas, primary ? "\u2605" : "\u2606", starX, cy, 14.0F,
+                        primary ? IOStyle.ORANGE : IOStyle.TEXT_3);
+
                 float rowHitW = entry.server() ? (rw - 48.0F) : rw;
                 hit(rx, ry, rowHitW, rowH, () -> onEntryClick(entry),
                         entry.server() ? () -> onDownloadServerEntry(entry) : null);
+                // 星的点击区必须**最后**注册：hit() 的命中规则是后注册者优先，
+                // 否则会被整行的预览点击区吃掉（点星直接进配置内容界面）。
+                hit(starX, ry, 16.0F, rowH, () -> onPrimaryClick(entry), null);
             }
             endList(canvas);
         }
