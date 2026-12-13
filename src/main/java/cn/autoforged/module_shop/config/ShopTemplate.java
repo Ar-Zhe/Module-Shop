@@ -352,6 +352,14 @@ public final class ShopTemplate {
         public String item = "";
         public int count = 1;
         public String componentsSnbt = "";
+        /**
+         * 商品稳定 ID（与 {@code ConfiguredOffer.entryId} 同源）。
+         *
+         * <p>导出时写入、导入时沿用：这样商品池跨存档迁移、或整合包作者分发模板后，
+         * 依赖 entryId 的外部绑定（例如标签附属的 bindings.json）不会断链。
+         * 旧模板没有该字段时留空，导入后由 {@code ensureEntryIds()} 补齐。
+         */
+        public String entryId = "";
         public long price;
         public PriceSpec priceSpec;
         public String rarity = Rarity.COMMON.id();
@@ -380,6 +388,7 @@ public final class ShopTemplate {
             out.price = spec.supportsStar() ? spec.starPrice : 0L;
             out.rarity = source.rarity == null ? Rarity.COMMON.id() : source.rarity.id();
             out.amount = source.amount;
+            out.entryId = source.entryId == null ? "" : source.entryId;
             return out;
         }
 
@@ -396,6 +405,8 @@ public final class ShopTemplate {
             }
             ConfiguredOffer offer = new ConfiguredOffer(stack, effectivePriceSpec(), Rarity.byId(rarity));
             offer.amount = amount;
+            // 沿用模板里的稳定 ID（旧模板为空 → 留空，导入后由 ensureEntryIds() 补齐）。
+            offer.entryId = entryId == null ? "" : entryId;
             return offer;
         }
     }
@@ -405,6 +416,8 @@ public final class ShopTemplate {
         public String item = "";
         public int count = 1;
         public String componentsSnbt = "";
+        /** 商品稳定 ID（同 {@link Offer#entryId}）：导出写入、导入沿用，保证外部绑定不断链。 */
+        public String entryId = "";
         public long price;
         public PriceSpec priceSpec;
         public int stock = -1;
@@ -438,6 +451,7 @@ public final class ShopTemplate {
             out.stockMax = source.stockMax;
             out.sort = source.sort;
             out.permanentLimit = source.permanentLimit;
+            out.entryId = source.entryId == null ? "" : source.entryId;
             out.rarity = source.rarity == null ? Rarity.COMMON.id() : source.rarity.id();
             return out;
         }
@@ -458,6 +472,8 @@ public final class ShopTemplate {
             m.stockMax = stockMax >= 0 ? stockMax : stock;
             m.sort = sort;
             m.permanentLimit = permanentLimit;
+            // 沿用模板里的稳定 ID（旧模板为空 → 留空，导入后由 ensureEntryIds() 补齐）。
+            m.entryId = entryId == null ? "" : entryId;
             return m;
         }
     }
@@ -719,6 +735,9 @@ public final class ShopTemplate {
                     one.addProperty("permanent_limit", true);
                 }
                 one.addProperty("rarity", entry.rarity == null ? Rarity.COMMON.id() : entry.rarity);
+        if (entry.entryId != null && !entry.entryId.isEmpty()) {
+            one.addProperty("entry_id", entry.entryId);
+        }
                 mallItemsJson.add(one);
             }
             mall.add("items", mallItemsJson);
@@ -903,6 +922,9 @@ public final class ShopTemplate {
                 one.add("price_spec", spec.toJson());
             }
             one.addProperty("rarity", offer.rarity == null ? Rarity.COMMON.id() : offer.rarity);
+        if (offer.entryId != null && !offer.entryId.isEmpty()) {
+            one.addProperty("entry_id", offer.entryId);
+        }
             one.addProperty("amount", offer.amount);
             array.add(one);
         }
@@ -1079,6 +1101,8 @@ public final class ShopTemplate {
                     entry.sort = optInt(one, "sort", 0);
                     entry.permanentLimit = optBool(one, "permanent_limit", optBool(one, "permanentLimit", false));
                     entry.rarity = optString(one, "rarity", Rarity.COMMON.id());
+        // 旧模板没有 entry_id：留空，导入后由 ensureEntryIds() 补齐。
+        entry.entryId = optString(one, "entry_id", "");
                     t.mallItems.add(entry);
                 }
             }
@@ -1250,6 +1274,8 @@ public final class ShopTemplate {
                     : PriceSpec.star(offer.price);
             offer.price = offer.priceSpec.supportsStar() ? offer.priceSpec.starPrice : 0L;
             offer.rarity = optString(one, "rarity", Rarity.COMMON.id());
+        // 旧模板没有 entry_id：留空，导入后由 ensureEntryIds() 补齐。
+        offer.entryId = optString(one, "entry_id", "");
             offer.amount = optInt(one, "amount", 0);
             into.add(offer);
         }
