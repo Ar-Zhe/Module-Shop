@@ -890,6 +890,12 @@ public final class AdminPage implements ShopPage {
         if (menuOpen || "signin".equals(f.host().adminMode())) {
             return true;
         }
+        // 附属管理扩展页：滚轮交给附属（它的内部列表需要自己滚动，否则超出的条目看不见）。
+        AddonPageAdapter embedded = embeddedAdapter(f.host(), f.host().adminMode());
+        if (embedded != null) {
+            return embedded.mouseScrolled(new PageFrame(f.host(), f.x(), f.y() + EXT_TOP_H, f.w(),
+                    Math.max(24.0F, f.h() - EXT_TOP_H), f.mouseX(), f.mouseY(), f.dtMs()), mx, my, scrollY);
+        }
         boolean page = net.minecraft.client.gui.screens.Screen.hasShiftDown();
         if ("demand".equals(f.host().adminMode()) && !filteredDemands.isEmpty()) {
             return DEMAND_TABLE.wheel(mx, my, scrollY, page);
