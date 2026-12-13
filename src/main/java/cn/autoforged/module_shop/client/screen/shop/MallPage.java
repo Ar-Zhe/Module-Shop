@@ -530,15 +530,17 @@ public final class MallPage implements ShopPage {
                 }
                 return true;
             }
+            // 锁定条目：点击静默失效（不发音效、不发请求），信息只由悬浮提示给出（与 1.21.1 一致）。
             if (button == 1) {
-                if (!v.soldOut()) {
+                if (!v.soldOut() && !v.accessLocked) {
                     extra.putString("pay_channel", PriceDisplay.resolveBuyChannel(v.resolvePriceSpec(), 1));
                     ClickSound.play();
                     f.host().action("mall_buy_many", extra);
                 }
                 return true;
             }
-            if (button == 0 && !v.soldOut() && ("buy".equals(hit.button()) || hit.button() == null)) {
+            if (button == 0 && !v.soldOut() && !v.accessLocked
+                    && ("buy".equals(hit.button()) || hit.button() == null)) {
                 extra.putString("pay_channel", PriceDisplay.resolveBuyChannel(v.resolvePriceSpec(), 1));
                 ClickSound.play();
                 f.host().action("mall_buy", extra);
@@ -573,15 +575,16 @@ public final class MallPage implements ShopPage {
             }
             return true;
         }
+        // 锁定条目：列表视图同样点击静默失效（信息由悬浮提示给出）。
         if (button == 1) {
-            if (!v.soldOut()) {
+            if (!v.soldOut() && !v.accessLocked) {
                 extra.putString("pay_channel", PriceDisplay.resolveBuyChannel(v.resolvePriceSpec(), 1));
                 ClickSound.play();
                 f.host().action("mall_buy_many", extra);
             }
             return true;
         }
-        if (button == 0 && "buy".equals(hit.button())) {
+        if (button == 0 && "buy".equals(hit.button()) && !v.accessLocked) {
             extra.putString("pay_channel", PriceDisplay.resolveBuyChannel(v.resolvePriceSpec(), 1));
             ClickSound.play();
             f.host().action("mall_buy", extra);
