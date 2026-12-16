@@ -893,4 +893,110 @@ class UpgradeRegressionTest {
         assertTrue(mgrCode.substring(genSetIdx, genSetEnd).contains("rerollDailyForAll(player.server, data, shop, !shop)"),
                 "刷新参数保存后必须同步重抽全服玩家");
     }
+
+    public static final class FakeIfRuntimeConfig {
+        public boolean fast_buffer_upload = true;
+    }
+
+    @Test
+    void skiaFrameAndItemOverlayGuardAgainstImmediatelyFastAndDepthFlicker() throws Exception {
+        // 1. 运行时行为测试：ImmediatelyFastCompat 在正常与异常退出时都必须准确恢复 fast_buffer_upload 开关
+        var runWithFlag = Class.forName("cn.autoforged.module_shop.client.ui.render.ImmediatelyFastCompat")
+                .getDeclaredMethod("runWithFlagDisabled", Object.class, java.lang.reflect.Field.class, Runnable.class);
+        runWithFlag.setAccessible(true);
+
+        FakeIfRuntimeConfig cfg = new FakeIfRuntimeConfig();
+        java.lang.reflect.Field flag = FakeIfRuntimeConfig.class.getField("fast_buffer_upload");
+        boolean[] insideState = {true};
+        runWithFlag.invoke(null, cfg, flag, (Runnable) () -> insideState[0] = cfg.fast_buffer_upload);
+        assertFalse(insideState[0], "叠层渲染窗口内应临时关闭 fast_buffer_upload");
+        assertTrue(cfg.fast_buffer_upload, "退出叠层渲染后必须立即恢复 fast_buffer_upload");
+
+        cfg.fast_buffer_upload = false;
+        runWithFlag.invoke(null, cfg, flag, (Runnable) () -> {});
+        assertFalse(cfg.fast_buffer_upload, "原本已关闭 fast_buffer_upload 时不得误改成 true");
+
+        cfg.fast_buffer_upload = true;
+        try {
+            runWithFlag.invoke(null, cfg, flag, (Runnable) () -> {
+                throw new IllegalStateException("boom");
+            });
+            org.junit.jupiter.api.Assertions.fail("应原样向上抛出内部异常");
+        } catch (java.lang.reflect.InvocationTargetException expected) {
+            assertTrue(expected.getCause() instanceof IllegalStateException);
+        }
+        assertTrue(cfg.fast_buffer_upload, "即使内部抛异常也必须通过 finally 恢复 fast_buffer_upload");
+
+        // 2. 源码级守卫：确保 SkiaFrame 与 ItemOverlay 具备完整状态复位、清深度与 ImmediatelyFast 兼容
+        String skiaCode = Files.readString(
+                Path.of("src/main/java/cn/autoforged/module_shop/client/ui/render/SkiaFrame.java"),
+                StandardCharsets.UTF_8);
+        assertTrue(skiaCode.contains("ImmediatelyFastCompat.flushBeforeSkija(graphics)"),
+                "SkiaFrame 进入 Skija 前必须冲刷全部缓冲");
+        assertTrue(skiaCode.contains("restoreVanillaState();"),
+                "SkiaFrame 退出 Skija 后必须调用 restoreVanillaState()");
+        assertTrue(skiaCode.contains("RenderSystem.disableScissor()")
+                && skiaCode.contains("RenderSystem.clearDepth(1.0D)")
+                && skiaCode.contains("GL11.GL_DEPTH_BUFFER_BIT")
+                && skiaCode.contains("BufferUploader.reset()"),
+                "restoreVanillaState 必须先关裁剪、重置清深度值、清深度缓冲并复位 BufferUploader");
+
+        String overlayCode = Files.readString(
+                Path.of("src/main/java/cn/autoforged/module_shop/client/ui/render/ItemOverlay.java"),
+                StandardCharsets.UTF_8);
+        assertTrue(overlayCode.contains("ImmediatelyFastCompat.runWithoutFastBufferUpload("),
+                "ItemOverlay.flush 必须包在 ImmediatelyFastCompat.runWithoutFastBufferUpload 内");
+        assertTrue(overlayCode.contains("SkiaFrame.restoreVanillaState()"),
+                "ItemOverlay.flush 入口必须调用 SkiaFrame.restoreVanillaState()");
+        assertTrue(overlayCode.contains("SkiaFrame.restoreItemRenderState()"),
+                "ItemOverlay.flush 自定义 3D 实体回调后必须复位物品渲染状态");
+    }
+
+    @Test
+    void nestedUploadsRestoreOnlyAtOuterExit() throws Exception {
+        var method = Class.forName("cn.autoforged.module_shop.client.ui.render.ImmediatelyFastCompat")
+                .getDeclaredMethod("runWithFlagDisabled", Object.class, java.lang.reflect.Field.class, Runnable.class);
+        method.setAccessible(true);
+        var run = java.lang.invoke.MethodHandles.lookup().unreflect(method);
+        var cfg = new FakeIfRuntimeConfig();
+        var flag = FakeIfRuntimeConfig.class.getField("fast_buffer_upload");
+        java.util.function.Consumer<Runnable> guarded = action -> {
+            try {
+                run.invoke(cfg, flag, action);
+            } catch (RuntimeException | Error e) {
+                throw e;
+            } catch (Throwable e) {
+                throw new AssertionError(e);
+            }
+        };
+        guarded.accept(() -> {
+            assertFalse(cfg.fast_buffer_upload);
+            guarded.accept(() -> assertFalse(cfg.fast_buffer_upload));
+            assertFalse(cfg.fast_buffer_upload);
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () ->
+                    guarded.accept(() -> {
+                        assertFalse(cfg.fast_buffer_upload);
+                        throw new IllegalStateException();
+                    }));
+            assertFalse(cfg.fast_buffer_upload);
+        });
+        assertTrue(cfg.fast_buffer_upload);
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () ->
+                guarded.accept(() -> guarded.accept(() -> { throw new IllegalStateException(); })));
+        assertTrue(cfg.fast_buffer_upload);
+    }
+
+    @Test
+    void skiaContainersProtectSlotsAndTooltips() throws Exception {
+        Path dir = Path.of("src/main/java/cn/autoforged/module_shop/client/screen");
+        String helper = Files.readString(dir.resolve("SkiaContainerBackground.java"));
+        assertTrue(helper.contains("if (painter.usesSkiaBackground())") && helper.contains("ItemOverlay.renderProtected(g, draw)"));
+        for (String name : java.util.List.of("BatchAddScreen", "DepositScreen", "GrantScreen",
+                "RedeemRewardEditorScreen", "ScheduleRewardItemsScreen", "ShippingBinScreen")) {
+            String code = Files.readString(dir.resolve(name + ".java"));
+            assertTrue(code.contains("SkiaContainerBackground.renderProtected(this, g, () -> renderContainer("), name);
+            int body = code.indexOf("private void renderContainer(");
+            assertTrue(body >= 0 && code.indexOf("super.render(", body) > body, name);
+        }
+    }
 }

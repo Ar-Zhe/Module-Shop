@@ -98,6 +98,10 @@ public class DepositScreen extends AbstractContainerScreen<DepositMenu> implemen
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        SkiaContainerBackground.renderProtected(this, g, () -> renderContainer(g, mouseX, mouseY, partialTick));
+    }
+
+    private void renderContainer(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         super.render(g, mouseX, mouseY, partialTick);
         this.renderTooltip(g, mouseX, mouseY);
     }

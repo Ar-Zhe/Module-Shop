@@ -150,49 +150,67 @@ public final class ItemOverlay {
         if (entries.isEmpty()) {
             return;
         }
-        // 叠画物品前复位原版渲染状态（见 SkiaFrame#restoreVanillaState，1.20.1 图标闪烁修复）
-        SkiaFrame.restoreVanillaState();
-        Clip active = null;
-        boolean scissor = false;
-        for (int i = 0; i < entries.size(); i++) {
-            Entry e = entries.get(i);
-            float off = i >= fixedCount ? dy : 0.0F;
-            if (e.clip != active) {
+        // 叠画 3D 物品与人物前强制拉齐原版 GL/Blaze3D 缓存并清深度缓冲；
+        // 若装有 ImmediatelyFast，仅在本段叠层提交期间临时关闭 fast_buffer_upload，
+        // 避开共享即时 VBO 的 glBufferSubData 覆写竞态导致物品与人物模型闪烁，退出立即恢复。
+        ImmediatelyFastCompat.runWithoutFastBufferUpload(() -> {
+            SkiaFrame.restoreVanillaState();
+            Clip active = null;
+            boolean scissor = false;
+            try {
+                for (int i = 0; i < entries.size(); i++) {
+                    Entry e = entries.get(i);
+                    float off = i >= fixedCount ? dy : 0.0F;
+                    if (e.clip != active) {
+                        if (scissor) {
+                            graphics.disableScissor();
+                            scissor = false;
+                        }
+                        active = e.clip;
+                        if (active != null) {
+                            // 裁剪是画布单位；原版 scissor 不受 pose 缩放影响，要按 clipScale 换算成 GUI 坐标
+                            graphics.enableScissor((int) Math.floor(active.x0 * clipScale), (int) Math.floor(active.y0 * clipScale),
+                                    (int) Math.ceil(active.x1 * clipScale), (int) Math.ceil(active.y1 * clipScale));
+                            scissor = true;
+                        }
+                    }
+                    if (e.custom != null) {
+                        graphics.pose().pushPose();
+                        if (off != 0.0F) {
+                            graphics.pose().translate(0.0F, off, 0.0F);
+                        }
+                        try {
+                            e.custom.accept(graphics, font);
+                        } finally {
+                            graphics.pose().popPose();
+                            try {
+                                ImmediatelyFastCompat.flushAfterVanillaOverlay(graphics);
+                            } finally {
+                                SkiaFrame.restoreItemRenderState();
+                            }
+                        }
+                        continue;
+                    }
+                    float scale = e.size / 16.0F;
+                    graphics.pose().pushPose();
+                    graphics.pose().translate(e.x, e.y + off, 0.0F);
+                    graphics.pose().scale(scale * e.scaleX, scale, 1.0F);
+                    try {
+                        graphics.renderItem(e.stack, 0, 0);
+                        if (e.decorations) {
+                            graphics.renderItemDecorations(font, e.stack, 0, 0);
+                        }
+                    } finally {
+                        graphics.pose().popPose();
+                    }
+                }
+            } finally {
                 if (scissor) {
                     graphics.disableScissor();
-                    scissor = false;
                 }
-                active = e.clip;
-                if (active != null) {
-                    // 裁剪是画布单位；原版 scissor 不受 pose 缩放影响，要按 clipScale 换算成 GUI 坐标
-                    graphics.enableScissor((int) Math.floor(active.x0 * clipScale), (int) Math.floor(active.y0 * clipScale),
-                            (int) Math.ceil(active.x1 * clipScale), (int) Math.ceil(active.y1 * clipScale));
-                    scissor = true;
-                }
+                ImmediatelyFastCompat.flushAfterVanillaOverlay(graphics);
             }
-            if (e.custom != null) {
-                graphics.pose().pushPose();
-                if (off != 0.0F) {
-                    graphics.pose().translate(0.0F, off, 0.0F);
-                }
-                e.custom.accept(graphics, font);
-                graphics.pose().popPose();
-                continue;
-            }
-            float scale = e.size / 16.0F;
-            graphics.pose().pushPose();
-            graphics.pose().translate(e.x, e.y + off, 0.0F);
-            graphics.pose().scale(scale * e.scaleX, scale, 1.0F);
-            graphics.renderItem(e.stack, 0, 0);
-            if (e.decorations) {
-                graphics.renderItemDecorations(font, e.stack, 0, 0);
-            }
-            graphics.pose().popPose();
-        }
-        if (scissor) {
-            graphics.disableScissor();
-        }
-        graphics.flush();
+        });
     }
 
     /** 直接指定本帧的悬停物品（例如整行悬停都显示该行物品的 tooltip）。 */
@@ -207,12 +225,23 @@ public final class ItemOverlay {
         return hovered;
     }
 
+    /** 在恢复上传开关之前提交原版绘制，包括提示框内由模组追加的物品。 */
+    public static void renderProtected(GuiGraphics graphics, Runnable draw) {
+        ImmediatelyFastCompat.runWithoutFastBufferUpload(() -> {
+            try {
+                draw.run();
+            } finally {
+                ImmediatelyFastCompat.flushAfterVanillaOverlay(graphics);
+            }
+        });
+    }
+
     /** 若有悬停物品则画原版 tooltip。应在所有层之后调用。 */
     public boolean renderTooltip(GuiGraphics graphics, Font font, int mouseX, int mouseY) {
         if (hovered.isEmpty()) {
             return false;
         }
-        graphics.renderTooltip(font, hovered, mouseX, mouseY);
+        renderProtected(graphics, () -> graphics.renderTooltip(font, hovered, mouseX, mouseY));
         return true;
     }
 }

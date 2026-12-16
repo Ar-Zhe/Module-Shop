@@ -929,10 +929,12 @@ public class ShopScreen extends Screen implements JeiHoverSource, ShopHost {
         }
         // 物品悬浮框：留到整个界面画完再画（原版样式与 JEI 快捷键都基于当前悬停的物品）。
         if (!this.pendingItemTip.isEmpty()) {
-            g.renderTooltip(this.font, this.pendingItemTip, mouseX, mouseY);
+            ItemOverlay.renderProtected(g, () ->
+                    g.renderTooltip(this.font, this.pendingItemTip, mouseX, mouseY));
             this.pendingItemTip = ItemStack.EMPTY;
         } else if (this.pendingTextTip != null) {
-            g.renderTooltip(this.font, this.font.split(this.pendingTextTip, 200), mouseX, mouseY);
+            ItemOverlay.renderProtected(g, () ->
+                    g.renderTooltip(this.font, this.font.split(this.pendingTextTip, 200), mouseX, mouseY));
         }
         this.pendingTextTip = null;
     }
@@ -1194,7 +1196,8 @@ public class ShopScreen extends Screen implements JeiHoverSource, ShopHost {
         });
         this.pageItems.flush(g, this.font);
         if (this.pendingTextTip != null && this.dragTab == null && this.poolDrag == null) {
-            g.renderTooltip(this.font, this.font.split(this.pendingTextTip, 220), mouseX, mouseY);
+            ItemOverlay.renderProtected(g, () ->
+                    g.renderTooltip(this.font, this.font.split(this.pendingTextTip, 220), mouseX, mouseY));
         }
         this.pendingTextTip = null;
     }
