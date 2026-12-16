@@ -234,7 +234,8 @@ public final class ShopV2ProtoScreen extends Screen {
         }
         ItemStack hovered = this.dialog != null ? this.topItems.hovered() : this.items.hovered();
         if (!hovered.isEmpty() && this.forceMx == null) {
-            g.renderTooltip(this.font, hovered, mouseX, mouseY);
+            ItemOverlay.renderProtected(g, () ->
+                    g.renderTooltip(this.font, hovered, mouseX, mouseY));
         }
         this.frameNanosSum += System.nanoTime() - t0;
         if (++this.frameCount >= 60) {

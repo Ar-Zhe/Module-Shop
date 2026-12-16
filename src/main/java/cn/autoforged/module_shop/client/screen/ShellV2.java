@@ -12,6 +12,7 @@ import cn.autoforged.module_shop.client.screen.shop.PageFrame;
 import cn.autoforged.module_shop.client.screen.shop.ShopPage;
 import cn.autoforged.module_shop.client.ui.AtomUi;
 import cn.autoforged.module_shop.client.ui.render.Draw;
+import cn.autoforged.module_shop.client.ui.render.ItemOverlay;
 import cn.autoforged.module_shop.client.ui.render.SkiaFrame;
 import cn.autoforged.module_shop.client.ui.render.Text;
 import cn.autoforged.module_shop.client.ui.v2.PriceDisplay;
@@ -243,10 +244,12 @@ final class ShellV2 {
         ItemStack hovered = this.screen.pageItems.hovered();
         this.screen.jeiHover = hovered;
         if (!hovered.isEmpty()) {
-            g.renderTooltip(Minecraft.getInstance().font, hovered, mouseX, mouseY);
+            ItemOverlay.renderProtected(g, () ->
+                    g.renderTooltip(Minecraft.getInstance().font, hovered, mouseX, mouseY));
         } else if (this.screen.pendingTextTip != null) {
-            g.renderTooltip(Minecraft.getInstance().font,
-                    Minecraft.getInstance().font.split(this.screen.pendingTextTip, 260), mouseX, mouseY);
+            ItemOverlay.renderProtected(g, () ->
+                    g.renderTooltip(Minecraft.getInstance().font,
+                            Minecraft.getInstance().font.split(this.screen.pendingTextTip, 260), mouseX, mouseY));
         }
         this.screen.pendingTextTip = null;
     }

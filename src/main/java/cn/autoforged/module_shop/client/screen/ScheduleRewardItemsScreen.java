@@ -297,6 +297,10 @@ public class ScheduleRewardItemsScreen extends AbstractContainerScreen<GrantMenu
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        SkiaContainerBackground.renderProtected(this, g, () -> renderContainer(g, mouseX, mouseY, partialTick));
+    }
+
+    private void renderContainer(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         super.render(g, mouseX, mouseY, partialTick);
         if (this.skia) {
             if (this.hoveredSlot != null && this.hoveredSlot.hasItem()) {
