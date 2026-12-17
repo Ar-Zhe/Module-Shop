@@ -347,6 +347,10 @@ public class ShippingBinScreen extends AbstractContainerScreen<ShippingBinMenu>
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        SkiaContainerBackground.renderProtected(this, g, () -> renderContainer(g, mouseX, mouseY, partialTick));
+    }
+
+    private void renderContainer(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         this.lastMouseX = mouseX;
         this.lastMouseY = mouseY;
         super.render(g, mouseX, mouseY, partialTick);

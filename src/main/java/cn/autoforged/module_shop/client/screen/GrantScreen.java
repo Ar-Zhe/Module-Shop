@@ -546,6 +546,10 @@ public class GrantScreen extends AbstractContainerScreen<GrantMenu> implements S
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        SkiaContainerBackground.renderProtected(this, g, () -> renderContainer(g, mouseX, mouseY, partialTick));
+    }
+
+    private void renderContainer(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         super.render(g, mouseX, mouseY, partialTick);
         if (this.hoveredSlot != null && this.hoveredSlot.hasItem()) {
             this.renderTooltip(g, mouseX, mouseY);
