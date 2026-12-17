@@ -4,6 +4,7 @@ import cn.autoforged.module_shop.client.ui.AtomUi;
 import com.atom.lib.client.render.MinecraftRenderBridge;
 import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferUploader;
 import io.github.humbleui.skija.Canvas;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
@@ -93,42 +94,79 @@ public final class SkiaFrame {
     }
 
     private static void drawUnchecked(GuiGraphics graphics, Runnable preUi, Consumer<Canvas> painter, float scale) {
-        graphics.flush();
+        ImmediatelyFastCompat.flushBeforeSkija(graphics);
         MinecraftRenderBridge bridge = MinecraftRenderBridge.get();
         if (preUi != null) {
             bridge.vanillaPass(preUi);
         }
         unitScale = scale;
-        bridge.drawFrame((canvas, frame) -> {
-            int base = canvas.getSaveCount();
-            canvas.save();
-            try {
-                canvas.scale(scale, scale);
-                painter.accept(canvas);
-            } finally {
-                // 无论绘制代码有没有配平 save/restore，都回到进入时的状态。
-                canvas.restoreToCount(base);
-            }
-        });
-        restoreVanillaState();
+        try {
+            bridge.drawFrame((canvas, frame) -> {
+                int base = canvas.getSaveCount();
+                canvas.save();
+                try {
+                    canvas.scale(scale, scale);
+                    painter.accept(canvas);
+                } finally {
+                    // 无论绘制代码有没有配平 save/restore，都回到进入时的状态。
+                    canvas.restoreToCount(base);
+                }
+            });
+        } finally {
+            restoreVanillaState();
+        }
     }
 
     /**
-     * Skija 画完后把原版渲染依赖的全局状态设回标准值（1.20.1 图标闪烁修复）。
+     * Skija 画完后把原版渲染依赖的全局状态与 Blaze3D Java 缓存强制拉齐（修复多模组/ImmediatelyFast 下的物品与人物闪烁）。
      *
-     * <p>Skija 之后原版还会叠画物品：页面物品层、容器界面的物品格（出货箱 / 放入物品 / 发放…）、次级弹窗里的物品。
-     * AtomLib 会完整恢复 Skija 改动的 GL 状态，但同一帧里其它渲染（别的模组的界面事件等）可能留下
-     * 非白的着色颜色 / 物品光照 / 深度缓冲内容，原版画物品会直接沿用，表现为图标偶尔一两帧不显示。
-     * 这里统一复位着色颜色、混合、深度测试与写入、物品光照，并清深度缓冲
-     * （之后画的东西都在已画内容之上，GUI 本来就是按绘制顺序叠的）。
+     * <p>说明：
+     * <ul>
+     *     <li>AtomLib 的 {@code GlStateScope} 通过裸 GL 恢复驱动状态、不修改 Blaze3D {@code GlStateManager} 缓存；
+     *     若此前其它渲染模组导致驱动与缓存失配，直接调缓存门控 setter 会被静默跳过，这里先反转再设目标值强制同步；</li>
+     *     <li>清深度缓冲前先显式关闭裁剪区并重置 {@code clearDepth(1.0)}，保证 3D 物品与 3D 玩家模型不会被
+     *     HUD / 背景 / 第三方叠层残留的深度或 {@code z=0} 平面剔除；</li>
+     *     <li>调用 {@code BufferUploader.reset()} 清掉上一帧的即时 VBO 绑定缓存，再复位 3D 物品光照。</li>
+     * </ul>
      */
     public static void restoreVanillaState() {
+        RenderSystem.assertOnRenderThread();
+        RenderSystem.enableScissor(0, 0, 1, 1);
+        RenderSystem.disableScissor();
+        RenderSystem.colorMask(false, false, false, false);
+        RenderSystem.colorMask(true, true, true, true);
+        RenderSystem.depthMask(false);
+        RenderSystem.depthMask(true);
+        RenderSystem.disableDepthTest();
+        RenderSystem.enableDepthTest();
+        RenderSystem.depthFunc(GL11.GL_ALWAYS);
+        RenderSystem.depthFunc(GL11.GL_LEQUAL);
+        RenderSystem.disableBlend();
+        RenderSystem.enableBlend();
+        RenderSystem.blendFuncSeparate(GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE, GL11.GL_ZERO);
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.disableCull();
+        RenderSystem.enableCull();
         RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+        RenderSystem.clearDepth(1.0D);
+        RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+        BufferUploader.reset();
+        Lighting.setupFor3DItems();
+    }
+
+    /**
+     * 轻量复位物品渲染状态（不清除深度缓冲、不改动当前裁剪区）：
+     * 用于 {@link ItemOverlay#flush} 执行完自定义 3D 实体/模组回调后，避免实体渲染器遗留状态污染后续物品图标。
+     */
+    public static void restoreItemRenderState() {
+        RenderSystem.assertOnRenderThread();
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+        RenderSystem.colorMask(true, true, true, true);
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
         RenderSystem.enableDepthTest();
         RenderSystem.depthMask(true);
-        RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+        RenderSystem.depthFunc(GL11.GL_LEQUAL);
         Lighting.setupFor3DItems();
     }
 }

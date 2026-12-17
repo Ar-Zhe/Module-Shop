@@ -249,6 +249,7 @@ def apiJar = tasks.register('apiJar', Jar) {
         include 'cn/autoforged/module_shop/client/ui/v2/V2*.class'
         include 'cn/autoforged/module_shop/client/ui/v2/ListTable*.class'
         include 'cn/autoforged/module_shop/client/ui/render/ItemOverlay*.class'
+        include 'cn/autoforged/module_shop/client/ui/render/ImmediatelyFastCompat*.class'
         include 'cn/autoforged/module_shop/client/ui/render/StyledText*.class'
     }
     exclude 'cn/autoforged/module_shop/api/internal/**'

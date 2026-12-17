@@ -44,7 +44,7 @@ public final class ApiVersion {
      * {@link cn.autoforged.module_shop.api.view.CurrencyTierView} 及 {@link EconomyApi} / {@link RewardApi} /
      * {@link cn.autoforged.module_shop.api.client.AddonPageHost} 实体货币与附属默认货币扩展）。
      */
-    public static final int API_MINOR = 5;
+    public static final int API_MINOR = 7;
 
     private ApiVersion() {
     }

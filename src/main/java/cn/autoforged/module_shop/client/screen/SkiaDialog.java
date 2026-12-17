@@ -270,7 +270,8 @@ public abstract class SkiaDialog extends Screen {
             for (Component line : this.pendingTip) {
                 lines.addAll(this.font.split(line, 220));
             }
-            g.renderTooltip(this.font, lines, guiMx, guiMy);
+            ItemOverlay.renderProtected(g, () ->
+                    g.renderTooltip(this.font, lines, guiMx, guiMy));
         }
         return true;
     }

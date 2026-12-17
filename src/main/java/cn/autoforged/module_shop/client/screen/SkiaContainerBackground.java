@@ -1,6 +1,7 @@
 package cn.autoforged.module_shop.client.screen;
 
 import cn.autoforged.module_shop.ModuleShopMod;
+import cn.autoforged.module_shop.client.ui.render.ItemOverlay;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ContainerScreenEvent;
@@ -28,6 +29,15 @@ public final class SkiaContainerBackground {
     }
 
     private SkiaContainerBackground() {
+    }
+
+    /** 覆盖原版槽位、光标物品和 super.render 返回后的提示框。 */
+    public static void renderProtected(Painter painter, GuiGraphics g, Runnable draw) {
+        if (painter.usesSkiaBackground()) {
+            ItemOverlay.renderProtected(g, draw);
+        } else {
+            draw.run();
+        }
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
